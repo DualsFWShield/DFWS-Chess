@@ -21,8 +21,6 @@ const TIME_SETTINGS = { // Time in seconds
     unlimited: 999999 // Effectively unlimited (used as flag)
 };
 
-import { PUZZLE } from './puzzle.js';
-
 // --- Game Instance (using chess.js) ---
 let game = new Chess(); // The core game logic handler
 
@@ -218,24 +216,6 @@ function setupMenusAndButtons() {
         console.warn("Button 'mode-analysis-board' not found.");
     }
 
-    // Puzzle Mode Button
-    const puzzleModeButton = document.getElementById('mode-puzzle');
-    if (puzzleModeButton) puzzleModeButton.addEventListener('click', () => setupGameMode('puzzle'));
-    else console.warn("Button 'mode-puzzle' not found.");
-
-    // Add listeners for puzzle buttons
-    const hintButton = document.getElementById('hint-button');
-    if (hintButton) hintButton.addEventListener('click', showHint);
-    else console.warn("Button 'hint-button' not found.");
-
-    const nextPuzzleButton = document.getElementById('next-puzzle-button');
-    if (nextPuzzleButton) nextPuzzleButton.addEventListener('click', startPuzzleSession);
-    else console.warn("Button 'next-puzzle-button' not found.");
-
-    const exitPuzzleButton = document.getElementById('exit-puzzle-button');
-    if (exitPuzzleButton) exitPuzzleButton.addEventListener('click', returnToMainMenu);
-    else console.warn("Button 'exit-puzzle-button' not found.");
-
     // Time Selection Buttons
     if (timeSelectionEl) {
         timeSelectionEl.querySelectorAll('.time-button').forEach(button => {
@@ -425,9 +405,6 @@ function setupGameMode(mode) {
             aiDifficultyWhite = ''; aiDifficultyBlack = '';
             aiVsAiDifficultySelectionEl.querySelectorAll('button.selected').forEach(b => b.classList.remove('selected'));
          } else console.error("AI vs AI difficulty screen not found!");
-    } else if (mode === 'puzzle') {
-        // Directly start the puzzle session
-        startPuzzleSession();
     }
 }
 
@@ -1811,6 +1788,7 @@ function updateGameStatus(statusText) {
 let draggedPiece = null;
 let draggedSquare = null;
 let originalSquareCoords = null;
+let dragStartTimeout = null; // Timeout to detect hold click
 
 function enableDragAndDrop() {
     if (!chessboard) return;
@@ -1828,7 +1806,7 @@ function enableDragAndDrop() {
 function startDrag(e) {
     if (isGameOver || isStockfishThinking || isReviewing || promotionCallback) return;
     
-    const square = e.target.closest('.square');
+    const square = e.target?.closest?.('.square');
     if (!square) return;
     
     const pieceEl = square.querySelector('.piece');
@@ -1844,31 +1822,34 @@ function startDrag(e) {
     
     // Check if it's a valid piece to drag
     const currentTurn = game.turn();
-    const isHumanTurn = (gameMode === 'human' || (gameMode === 'ai' && (currentTurn === 'w' || currentTurn === 'b')));
+    const isHumanTurn = (gameMode === 'human' || (gameMode === 'ai' && currentTurn === 'w'));
     if (!isHumanTurn || !piece || piece.color !== currentTurn) return;
 
-    e.preventDefault();
-    draggedPiece = pieceEl.cloneNode(true);
-    draggedSquare = square;
-    originalSquareCoords = { x: square.offsetLeft, y: square.offsetTop };
-    
-    // Style the dragged piece
-    draggedPiece.classList.add('dragged-piece');
-    document.body.appendChild(draggedPiece);
-    
-    // Add pulse animation to original piece
-    pieceEl.classList.add('pulse-animation');
-    
-    // Position the dragged piece at cursor
-    const boardRect = chessboard.getBoundingClientRect();
-    const x = e.clientX - boardRect.left;
-    const y = e.clientY - boardRect.top;
-    updateDraggedPiecePosition(x, y);
-    
-    // Show legal moves
-    selectedSquareAlg = alg;
-    const legalMoves = game.moves({ square: alg, verbose: true });
-    highlightMoves(legalMoves);
+    // Set a timeout to detect hold click
+    dragStartTimeout = setTimeout(() => {
+        e.preventDefault();
+        draggedPiece = pieceEl.cloneNode(true);
+        draggedSquare = square;
+        originalSquareCoords = { x: square.offsetLeft, y: square.offsetTop };
+        
+        // Style the dragged piece
+        draggedPiece.classList.add('dragged-piece');
+        document.body.appendChild(draggedPiece);
+        
+        // Add pulse animation to original piece
+        pieceEl.classList.add('pulse-animation');
+        
+        // Position the dragged piece at cursor
+        const boardRect = chessboard.getBoundingClientRect();
+        const x = e.clientX - boardRect.left;
+        const y = e.clientY - boardRect.top;
+        updateDraggedPiecePosition(x, y);
+        
+        // Show legal moves
+        selectedSquareAlg = alg;
+        const legalMoves = game.moves({ square: alg, verbose: true });
+        highlightMoves(legalMoves);
+    }, 200); // 200ms hold to activate drag
 }
 
 function handleDrag(e) {
@@ -1921,6 +1902,7 @@ function updateDraggedPiecePosition(x, y) {
 }
 
 function endDrag(e) {
+    clearTimeout(dragStartTimeout); // Clear the hold click timeout
     if (!draggedPiece || !draggedSquare) return;
     
     const boardRect = chessboard.getBoundingClientRect();
