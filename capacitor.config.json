@@ -1,0 +1,12 @@
+{
+    "android":  {
+                    "allowMixedContent":  true
+                },
+    "appName":  "DFWChess",
+    "server":  {
+                   "androidScheme":  "https"
+               },
+    "webDir":  "www",
+    "appId":  "be.dualsfwshield.dfwchess",
+    "bundledWebRuntime":  false
+}

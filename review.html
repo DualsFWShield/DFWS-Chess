@@ -13,13 +13,16 @@
     <!-- Include Chart.js library -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-        /* Specific styles for review page */
+        /* Specific styles for review page - OVERRIDE main styles */
         body {
             padding: 15px;
-            /* More padding */
             display: flex;
-            /* Use flex for centering */
             justify-content: center;
+            overflow: auto !important;
+            /* Fix: Allow scrolling */
+            height: auto !important;
+            /* Fix: Don't lock height */
+            min-height: 100vh;
         }
 
         .app-container {
@@ -70,14 +73,33 @@
         }
 
         #chessboard {
-            /* Ensure chessboard size is predictable */
             display: grid;
             grid-template-columns: repeat(8, 1fr);
-            aspect-ratio: 1 / 1;
+            grid-template-rows: repeat(8, 1fr);
+            /* Force rows to match columns */
             width: 100%;
+            aspect-ratio: 1 / 1;
             border-radius: 4px;
-            /* Inner rounding */
             overflow: hidden;
+            background-size: cover;
+            /* Fallback */
+        }
+
+        #chessboard .square {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        #chessboard .piece {
+            width: 100%;
+            height: 100%;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
         }
 
         #board-overlay {
@@ -191,7 +213,8 @@
         }
 
         .review-controls button {
-            /* Style as before */
+            /* Uses .btn and .secondary-btn classes from main CSS */
+            padding: 10px 16px;
         }
 
         .analysis-info {
@@ -401,18 +424,21 @@
             width: 100%;
             margin-bottom: 8px;
         }
+
         .pgn-input-group label {
             font-size: 0.95em;
             color: var(--primary-color);
             margin-bottom: 2px;
             display: block;
         }
+
         .online-platform-input {
             display: flex;
             gap: 8px;
             align-items: center;
             width: 100%;
         }
+
         .online-platform-input input[type="text"] {
             flex: 1 1 0;
             padding: 7px 10px;
@@ -424,9 +450,11 @@
             font-family: 'Roboto Mono', monospace;
             min-width: 0;
         }
+
         .online-platform-input button {
             white-space: nowrap;
         }
+
         .online-games-section {
             background: var(--secondary-color, #222);
             border-radius: 8px;
@@ -434,6 +462,7 @@
             margin-bottom: 18px;
             margin-top: 10px;
         }
+
         #online-games-list {
             list-style: none;
             padding: 0;
@@ -442,18 +471,22 @@
             overflow-y: auto;
             font-size: 0.97em;
         }
+
         #online-games-list li {
             padding: 5px 0;
             border-bottom: 1px solid var(--primary-color-low, #444);
             cursor: pointer;
             transition: background 0.15s;
         }
+
         #online-games-list li:last-child {
             border-bottom: none;
         }
+
         #online-games-list li:hover {
             background: rgba(100, 160, 255, 0.08);
         }
+
         .online-games-controls {
             display: flex;
             flex-wrap: wrap;
@@ -461,15 +494,18 @@
             align-items: center;
             margin-top: 8px;
         }
+
         .date-filter-section {
             display: flex;
             gap: 6px;
             align-items: center;
         }
+
         .date-filter-section label {
             font-size: 0.93em;
             color: var(--primary-color);
         }
+
         .date-filter-section input[type="date"] {
             padding: 4px 7px;
             border-radius: 3px;
@@ -478,6 +514,7 @@
             color: var(--text-color, #eee);
             font-size: 0.97em;
         }
+
         #online-games-status {
             min-height: 1.2em;
             margin-bottom: 5px;
@@ -577,11 +614,11 @@
 
         <!-- New PGN Input Section -->
         <div class="pgn-input-section">
-            <h3>Importer PGN</h3>
+            <h3>Importer PGN / Joueurs</h3>
             <textarea id="pgn-input-area" placeholder="Collez le PGN de la partie ici..."></textarea>
-            <button id="load-pgn-button" class="btn primary-btn">Charger et Analyser PGN</button>
-            <hr style="border-color: var(--primary-color-low); margin: 15px 0;">
-            <h4>Importer depuis une plateforme :</h4>
+            <div style="display: flex; gap: 10px; width: 100%;">
+                <button id="load-pgn-button" class="btn primary-btn" style="flex: 1;">Charger PGN</button>
+            </div>
             <div class="pgn-input-group">
                 <label for="lichess-username">Nom d'utilisateur Lichess :</label>
                 <div class="online-platform-input">
@@ -606,7 +643,8 @@
                 <ul id="online-games-list"></ul>
             </div>
             <div class="online-games-controls">
-                <button id="load-more-online-games" class="btn primary-btn" style="display: none;">Charger plus de parties</button>
+                <button id="load-more-online-games" class="btn primary-btn" style="display: none;">Charger plus de
+                    parties</button>
                 <div class="date-filter-section">
                     <label for="filter-start-date">Du:</label>
                     <input type="date" id="filter-start-date">
@@ -622,72 +660,65 @@
 
         <div class="review-layout">
             <div class="review-left-sidebar">
-                <!-- Placeholder for future content like opening name or PGN headers -->
                 <div class="analysis-info">
                     <h3>Infos Partie</h3>
                     <div id="pgn-headers-display"
-                        style="font-size: 0.8em; text-align: left; white-space: pre-wrap; word-break: break-all;"></div>
+                        style="font-size: 0.85em; text-align: left; white-space: pre-wrap; word-break: break-all;">
+                    </div>
                 </div>
-                <!-- New Accuracy Section -->
+
                 <div class="accuracy-section">
                     <h3>Précision</h3>
                     <div class="accuracy-scores">
-                        <span id="accuracy-white">Blanc: N/A%</span>
-                        <span id="accuracy-black">Noir: N/A%</span>
+                        <span id="accuracy-white" style="color: #eee;">Blanc: N/A</span>
+                        <span id="accuracy-black" style="color: #aaa;">Noir: N/A</span>
                     </div>
-                    <div id="accuracy-graph-container">
+                    <div id="accuracy-graph-container" style="height: 150px;">
                         <canvas id="accuracy-chart"></canvas>
                     </div>
+                </div>
+
+                <div class="analysis-info">
+                    <h3>Évaluation</h3>
+                    <div id="review-progress-bar">
+                        <div id="review-white-progress" style="width: 50%;"></div>
+                        <div id="review-black-progress" style="width: 50%;"></div>
+                    </div>
+                    <div id="review-score">0.0</div>
+                    <div id="review-best-move" style="font-size: 0.9em; margin-top: 5px;">Meilleur: <span>-</span></div>
                 </div>
             </div>
 
             <div class="review-center">
                 <div class="board-wrapper">
-                    <div id="chessboard">
-                        <!-- Board generated by JS -->
-                        <div style="padding: 20px; color: #aaa;">Chargement du plateau...</div>
-                    </div>
-                    <!-- SVG Overlay for Arrows/Highlights -->
+                    <div id="chessboard"></div>
                     <svg id="board-overlay"></svg>
                 </div>
                 <div class="review-controls">
-                    <button id="btn-first" title="Premier coup"><i class="fas fa-fast-backward"></i></button>
-                    <button id="btn-prev" title="Coup précédent"><i class="fas fa-step-backward"></i></button>
-                    <button id="btn-next" title="Coup suivant"><i class="fas fa-step-forward"></i></button>
-                    <button id="btn-last" title="Dernier coup"><i class="fas fa-fast-forward"></i></button>
+                    <button id="btn-first" class="btn secondary-btn"><i class="fas fa-fast-backward"></i></button>
+                    <button id="btn-prev" class="btn secondary-btn"><i class="fas fa-step-backward"></i></button>
+                    <button id="btn-next" class="btn secondary-btn"><i class="fas fa-step-forward"></i></button>
+                    <button id="btn-last" class="btn secondary-btn"><i class="fas fa-fast-forward"></i></button>
                 </div>
-                <div class="review-filters">
-                    <label><input type="checkbox" id="filter-played" checked> Coup Joué</label>
-                    <label><input type="checkbox" id="filter-best" checked> Meilleur Coup</label>
-                    <label><input type="checkbox" id="filter-pv"> Stratégie</label>
-                    <label><input type="checkbox" id="filter-threats"> Piece en prise</label>
-                    <label><input type="checkbox" id="filter-mat">Mat</label>
-                    <!-- New Filter -->
-                    <label><input type="checkbox" id="filter-notation"> Notation</label>
+                <!-- Filters Simplified -->
+                <div class="review-filters" style="justify-content: center; gap: 10px;">
+                    <label><input type="checkbox" id="filter-best" checked> Meilleur</label>
+                    <label><input type="checkbox" id="filter-threats"> Menaces</label>
+                    <label><input type="checkbox" id="filter-notation" checked> Notation</label>
                 </div>
-                <div class="analysis-info" id="commentary-section" style="margin-top: 15px;">
+                <div class="analysis-info" id="commentary-section" style="width: 100%;">
                     <h3>Commentaire</h3>
-                    <div id="move-commentary" style="min-height: 1.2em; font-size: 0.98em; color: #ccc;">
-                        Sélectionnez un coup pour voir une explication sur sa classification.
+                    <div id="move-commentary" style="font-size: 0.9em; color: #ccc;">
+                        -
                     </div>
-                </div>
-                <div class="analysis-info">
-                    <h3>Évaluation Actuelle</h3>
-                    <div id="review-progress-bar">
-                        <div id="review-white-progress" style="width: 50%;"></div>
-                        <div id="review-black-progress" style="width: 50%;"></div>
-                    </div>
-                    <div id="review-score">N/A</div>
-                    <div id="review-best-move">Meilleur: <span>N/A</span></div>
-                    <div id="played-move-info"></div> <!-- Classification / Info sur coup joué -->
-                    <div id="review-good-strategy">La bonne strategie: <span>N/A</span></div>
                 </div>
             </div>
 
             <div class="review-right-sidebar">
-                <div class="review-move-list-container">
-                    <h3>Historique</h3>
-                    <ol id="review-move-list"></ol>
+                <div class="review-move-list-container"
+                    style="max-height: 600px; display: flex; flex-direction: column;">
+                    <h3 style="margin-top: 0;">Historique</h3>
+                    <ol id="review-move-list" style="flex: 1; overflow-y: auto;"></ol>
                 </div>
             </div>
         </div>

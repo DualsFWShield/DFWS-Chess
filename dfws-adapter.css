@@ -1,0 +1,94 @@
+/* ==========================================================================
+   dfws-adapter.css — DFWS-Core Integration Layer for DFWChess
+   Preserves chess board visibility & Stockfish mechanics across all 5 styles.
+   ========================================================================== */
+
+:root[data-dfws-app="dfwchess"] {
+  --dfws-z-backdrop: 8900;
+  --dfws-z-modal: 9000;
+  --dfws-z-switcher: 9200;
+  --dfws-z-toast: 9400;
+
+  --accent-gold: var(--dfws-accent);
+  --accent-gold-hover: color-mix(in srgb, var(--dfws-accent) 85%, #ffffff);
+  --accent-blue: var(--dfws-accent-secondary);
+  --accent-danger: var(--dfws-danger);
+
+  --bg-deep: var(--dfws-bg);
+  --bg-panel: var(--dfws-surface);
+  --bg-glass: var(--dfws-surface-2);
+
+  --text-primary: var(--dfws-text);
+  --text-secondary: var(--dfws-text-secondary);
+  --text-muted: var(--dfws-text-muted);
+
+  --radius-lg: var(--dfws-radius-card);
+  --radius-md: var(--dfws-radius-md);
+  --radius-sm: var(--dfws-radius-sm);
+}
+
+:root[data-dfws-app="dfwchess"] body {
+  background-color: var(--dfws-bg);
+  color: var(--dfws-text);
+  font-family: var(--dfws-font-main);
+  padding-top: var(--dfws-safe-top);
+  padding-bottom: var(--dfws-safe-bottom);
+}
+
+/* Liquid Glass */
+:root[data-dfws-app="dfwchess"][data-dfws-style="liquid-glass"] .app-header,
+:root[data-dfws-app="dfwchess"][data-dfws-style="liquid-glass"] .modal-card {
+  background: var(--dfws-lg-surface-strong, var(--dfws-surface-glass)) !important;
+  border: 1px solid var(--dfws-lg-border-chrome, var(--dfws-border-strong)) !important;
+  backdrop-filter: var(--dfws-lg-backdrop-filter, var(--dfws-lg-blur, blur(22px) saturate(185%)));
+  -webkit-backdrop-filter: var(--dfws-lg-backdrop-filter, var(--dfws-lg-blur, blur(22px) saturate(185%)));
+  box-shadow: var(--dfws-lg-specular), var(--dfws-lg-shadow);
+}
+
+:root[data-dfws-app="dfwchess"][data-dfws-style="liquid-glass"] .panel,
+:root[data-dfws-app="dfwchess"][data-dfws-style="liquid-glass"] .move-history-card {
+  background: var(--dfws-lg-surface, var(--dfws-surface));
+  border: 1px solid var(--dfws-lg-border, var(--dfws-border));
+  box-shadow: var(--dfws-lg-card-specular), var(--dfws-lg-card-shadow);
+}
+
+/* Nothing OS */
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"] .app-background {
+  display: none !important;
+}
+
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"] .app-header,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"] .panel,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"] .modal-card,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"] .move-history-card {
+  background: #121212 !important;
+  border: 1px solid #262626 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"][data-dfws-scheme="light"] .app-header,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"][data-dfws-scheme="light"] .panel,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"][data-dfws-scheme="light"] .modal-card,
+:root[data-dfws-app="dfwchess"][data-dfws-style="nothing"][data-dfws-scheme="light"] .move-history-card {
+  background: #f5f5f5 !important;
+  border-color: #d4d4d4 !important;
+}
+
+/* Flat */
+:root[data-dfws-app="dfwchess"][data-dfws-style="flat"] .app-header,
+:root[data-dfws-app="dfwchess"][data-dfws-style="flat"] .panel,
+:root[data-dfws-app="dfwchess"][data-dfws-style="flat"] .modal-card {
+  background: var(--dfws-surface) !important;
+  border-color: var(--dfws-border) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Neon */
+:root[data-dfws-app="dfwchess"][data-dfws-style="neon"] .app-header,
+:root[data-dfws-app="dfwchess"][data-dfws-style="neon"] .panel,
+:root[data-dfws-app="dfwchess"][data-dfws-style="neon"] .modal-card {
+  border-color: color-mix(in srgb, var(--dfws-accent) 50%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--dfws-accent) 22%, transparent);
+}

@@ -1,484 +1,299 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html
+    lang="fr"
+    data-dfws-app="dfwchess"
+    data-dfws-default-style="standard"
+    data-dfws-default-preset="forest"
+    data-dfws-default-accent="#10B981"
+>
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DFWS Chess</title>
-    <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>DFWChess — Arena &amp; Analyse Stockfish</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="icon.svg">
+    <link rel="manifest" href="manifest.json">
+    <script>(function(){try{var r=document.documentElement,id=r.getAttribute('data-dfws-app')||'dfwchess',s=JSON.parse(localStorage.getItem('dfws_theme_v1_'+id)||localStorage.getItem('dfws_theme_v1_shared')||'{}');r.setAttribute('data-dfws-style',s.style||r.getAttribute('data-dfws-default-style')||'standard');r.setAttribute('data-dfws-preset',s.preset||r.getAttribute('data-dfws-default-preset')||'forest');if(s.preset==='light')r.setAttribute('data-dfws-scheme','light');}catch(_){}})();</script>
+    <!-- Fonts: Inter for UI, Roboto Mono for numbers -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;600&display=swap"
+        rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://ui.dualsfwshield.be/DFWS-Core/css/dfws-core.css" crossorigin="anonymous">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="dfws-adapter.css">
 </head>
 
 <body>
-    <div class="app-container">
-        <header>
-            <div class="logo">
-                <i class="fas fa-chess-knight"></i>
-                <a href="index.html"><h1>Jeu d'Échecs</h1></a>
+
+    <!-- App Wrapper for Glassmorphism Background -->
+    <div class="app-background"></div>
+
+    <div class="app-layout">
+
+        <!-- Header / Navigation -->
+        <header class="app-header">
+            <div class="brand">
+                <img src="icon.svg" alt="DFWChess" style="width:28px;height:28px;border-radius:7px;">
+                <h1 class="brand-name">DFWChess</h1>
             </div>
-            <a href="learn.html" class="btn primary-btn" style="margin-top: 20px;">
-                <i class="fas fa-graduation-cap"></i> Apprendre à Jouer
-            </a>
+            <nav class="header-nav">
+                <a href="learn.html" class="nav-link" title="Apprendre"><i class="fas fa-graduation-cap"></i> <span
+                        class="nav-text">Apprendre</span></a>
+                <button id="theme-toggle" class="nav-btn" title="Thème"><i class="fas fa-moon"></i></button>
+                <button id="settings-toggle" class="nav-btn" title="Paramètres"><i class="fas fa-cog"></i></button>
+                <button type="button" id="btn-dfwchess-appearance" class="nav-btn" title="Apparence &amp; Thème DFWS" aria-label="Apparence &amp; Thème DFWS">🎨</button>
+                <button type="button" id="btn-dfwchess-switcher" class="nav-btn" title="Suite DFWApps" aria-label="Ouvrir le sélecteur d'applications DFWApps">⊞</button>
+            </nav>
         </header>
 
-        <div class="controls-container">
-            <button id="theme-toggle" class="control-button" title="Basculer Thème">
-                <i class="fas fa-moon"></i>
-            </button>
-            <button id="sound-toggle" class="control-button" title="Basculer Son" aria-label="Toggle sound">
-                <i class="fas fa-volume-up"></i>
-            </button>
-            <button id="piece-render-toggle" class="control-button" title="Basculer Rendu Pièces">
-                <i class="fas fa-chess-pawn"></i>
-            </button>
-            <button id="ai-delay-toggle" class="control-button" title="Basculer Délai IA">
-                <i class="fas fa-clock"></i>
-            </button>
-            <button id="flip-board-toggle" class="control-button" title="Basculer Orientation (Humain vs Humain)">
-                <i class="fas fa-sync-alt"></i>
-            </button>
-        </div>
+        <!-- Main Content Grid -->
+        <main class="game-grid" id="main-interface">
 
-        <!-- Menu Principal -->
-        <div id="main-menu" class="menu-container">
-            <h2>Sélectionnez le mode de jeu</h2>
-            <div class="mode-options">
-                <button id="mode-ai" class="mode-button">
-                    <i class="fas fa-robot"></i>
-                    <span>Jouer contre l'IA</span>
-                </button>
-                <button id="mode-human" class="mode-button">
-                    <i class="fas fa-user-friends"></i>
-                    <span>Jouer contre un humain</span>
-                </button>
-                <button id="mode-ai-ai" class="mode-button">
-                    <i class="fas fa-robot"></i><i class="fas fa-robot"></i>
-                    <span>IA vs IA</span>
-                </button>
-                <button id="mode-puzzle" class="mode-button" style="display: none;">
-                    <i class="fas fa-puzzle-piece"></i>
-                    <span>Puzzles</span>
-                </button>
-                <button id="mode-analysis-board" class="mode-button">
-                    <i class="fas fa-flask"></i>
-                    <span>Échiquier d'Analyse</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- Sélection Temps (pour Humain/IA) -->
-        <div id="time-selection" class="menu-container" style="display:none;">
-            <h2>Choisissez le contrôle du temps</h2>
-            <div class="time-options">
-                <button data-time="bullet" class="time-button">
-                    <svg viewBox="0 0 32 32" height="22.5" width="22.5" aria-hidden="true" data-glyph="game-time-bullet" xmlns="http://www.w3.org/2000/svg"><path xmlns="http://www.w3.org/2000/svg" d="M11.167 19.3 2.9 29.133l9.7-8.366zM4.3 21.6l5.4-4-.9-2zm10.467-7.5c-.4-.333-1.067-1.3-1.1-1.8 4.5-4.233 7.4-4.6 9.8-4.6-2.767 1.2-5.234 2.8-8.7 6.4m11.066-7.933s-1.1-.234-2.733-.234c-2.667 0-6.767.7-10.3 4.2l-2.2 2.134c-1.367 1.366 1.033 4.666 2.767 6.366.4.4.9.834 1.333 1.234l5.233-4.034L10.133 28l7.467-6.3c.8.333 1.467.4 2.133-.267l2.167-2.166c3.5-3.5 4.167-7.667 4.167-10.334 0-1.666-.234-2.766-.234-2.766"></path></svg> <!-- Changed icon for bullet -->
-                    <span>Bullet (1 min)</span>
-                </button>
-                <button data-time="blitz" class="time-button">
-                    <svg viewBox="0 0 32 32" height="22.5" width="22.5" aria-hidden="true" data-glyph="game-time-blitz" xmlns="http://www.w3.org/2000/svg"><path xmlns="http://www.w3.org/2000/svg" d="M9.833 19H15.4l3.2-11.567C18.9 6.4 18.6 6 17.5 6h-5.667c-1.1 0-1.566.4-1.733 1.467L8.567 17.533C8.4 18.6 8.733 19 9.833 19m12.934-6h-8.1L12.4 27.3c-.233 1.633.2 1.833 1.167.467L23.4 14.2c.633-.867.467-1.2-.633-1.2"></path></svg>
-                    <span>Blitz (3 min)</span>
-                </button>
-                <button data-time="standard" class="time-button">
-                    <svg viewBox="0 0 32 32" height="22.5" width="22.5" aria-hidden="true" data-glyph="game-time-rapid" xmlns="http://www.w3.org/2000/svg"><path xmlns="http://www.w3.org/2000/svg" d="M15.967 18.633c.933 0 1.933-.733 1.566-2.266L16.5 12h-1l-1.033 4.4c-.367 1.5.6 2.233 1.5 2.233M16 26.5c5.233 0 9.5-4.267 9.5-9.5S21.233 7.5 16 7.5 6.5 11.767 6.5 17s4.267 9.5 9.5 9.5m0-3c-4 0-6.5-2.5-6.5-6.5s2.5-6.5 6.5-6.5 6.5 2.5 6.5 6.5-2.5 6.5-6.5 6.5M14.5 9.233h3V5h-3zM12.5 6h7c0-1.7-.433-2-3.5-2s-3.5.3-3.5 2"></path></svg>
-                    <span>Standard (10 min)</span>
-                </button>
-                <button data-time="unlimited" class="time-button">
-                    <i class="fas fa-infinity"></i>
-                    <span>Illimité</span>
-                </button>
-                <button data-time="custom" class="time-button">
-                    <i class="fas fa-clock"></i>
-                    <span>Personnalisé</span>
-                </button>
-            </div>
-            <button id="back-to-mode" class="btn secondary-btn" style="margin-top: 20px;"><i
-                    class="fas fa-arrow-left"></i> Retour Mode</button>
-        </div>
-
-        <!-- Sélection Difficulté IA vs IA -->
-        <div id="ai-vs-ai-difficulty-selection" class="menu-container" style="display:none;">
-            <h2>Configuration IA vs IA</h2>
-            <p style="margin-bottom: 15px; opacity: 0.8;">(Temps illimité par défaut)</p>
-            <div class="ai-difficulty-options">
-                <div class="ai-diff-group">
-                    <h3>IA Blanc</h3>
-                    <button data-difficulty="Learn" data-color="white"
-                        class="difficulty-button difficulty-learn"><span>Léo Apprenti (600)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:5%"></div>
+            <!-- Left Panel: Opponent Info & Game Status (Mobile Top) -->
+            <section class="panel opponent-panel">
+                <div class="player-card" id="top-player-card">
+                    <div class="avatar-container">
+                        <i class="fas fa-user-secret"></i>
+                    </div>
+                    <div class="player-info">
+                        <div class="name-row">
+                            <span class="player-name">Adversaire</span>
+                            <span class="player-rating">1200</span>
                         </div>
-                    </button>
-                    <button data-difficulty="Noob" data-color="white" class="difficulty-button"><span>Jean Noob
-                            (800)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:10%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Easy" data-color="white" class="difficulty-button"><span>Pierre Facile
-                            (1000)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:25%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Regular" data-color="white" class="difficulty-button"><span>Marc Normal
-                            (1200)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:40%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Hard" data-color="white" class="difficulty-button"><span>Luc Difficile
-                            (1400)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:60%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Very Hard" data-color="white" class="difficulty-button"><span>Victor T.
-                            Difficile (1600)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:75%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Super Hard" data-color="white" class="difficulty-button"><span>Sacha Expert
-                            (1800)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:85%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Magnus Carlsen" data-color="white" class="difficulty-button"><span>M.
-                            Carlsen (2850)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:95%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Unbeatable" data-color="white" class="difficulty-button"><span>Invinci Bill
-                            (3000)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:100%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Adaptative" data-color="white" class="difficulty-button"><span>Adam
-                            Adaptatif (Var)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar adaptive"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="AI100" data-color="white" class="difficulty-button">
-                        <span>IA Faible (100)</span>
-                    </button>
-                    <button data-difficulty="AI200" data-color="white" class="difficulty-button">
-                        <span>IA Faible (200)</span>
-                    </button>
+                        <div class="captured-pieces" id="captured-top"></div>
+                    </div>
+                    <div class="timer" id="top-timer">10:00</div>
                 </div>
-                <div class="ai-diff-group">
-                    <h3>IA Noir</h3>
-                    <button data-difficulty="Learn" data-color="black"
-                        class="difficulty-button difficulty-learn"><span>Léo Apprenti (600)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:5%"></div>
+                <!-- Chat Bubble for AI -->
+                <div id="black-chat-bubble" class="chat-bubble left" style="display: none;"></div>
+            </section>
+
+            <!-- Center Panel: Chess Board -->
+            <section class="board-panel">
+                <div class="board-container">
+                    <!-- Progress Bar Overlay -->
+                    <div id="progress-bar-wrapper" class="progress-wrapper">
+                        <div id="white-progress" class="progress-fill white"></div>
+                        <div id="black-progress" class="progress-fill black"></div>
+                        <span id="score-advantage" class="score-pill">0.0</span>
+                    </div>
+
+                    <div id="chessboard" class="chess-board">
+                        <!-- Squares generated by JS -->
+                    </div>
+
+                    <div id="game-status-overlay" class="game-status hidden">
+                        <span id="game-status-text">Partie terminée</span>
+                        <div class="status-actions">
+                            <button class="btn-small primary" id="quick-rematch"><i class="fas fa-redo"></i></button>
                         </div>
-                    </button>
-                    <button data-difficulty="Noob" data-color="black" class="difficulty-button"><span>Jean Noob
-                            (800)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:10%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Easy" data-color="black" class="difficulty-button"><span>Pierre Facile
-                            (1000)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:25%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Regular" data-color="black" class="difficulty-button"><span>Marc Normal
-                            (1200)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:40%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Hard" data-color="black" class="difficulty-button"><span>Luc Difficile
-                            (1400)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:60%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Very Hard" data-color="black" class="difficulty-button"><span>Victor T.
-                            Difficile (1600)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:75%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Super Hard" data-color="black" class="difficulty-button"><span>Sacha Expert
-                            (1800)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:85%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Magnus Carlsen" data-color="black" class="difficulty-button"><span>M.
-                            Carlsen (2850)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:95%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Unbeatable" data-color="black" class="difficulty-button"><span>Invinci Bill
-                            (3000)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar" style="width:100%"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="Adaptative" data-color="black" class="difficulty-button"><span>Adam
-                            Adaptatif (Var)</span>
-                        <div class="level-indicator">
-                            <div class="level-bar adaptive"></div>
-                        </div>
-                    </button>
-                    <button data-difficulty="AI100" data-color="black" class="difficulty-button">
-                        <span>IA Faible (100)</span>
-                    </button>
-                    <button data-difficulty="AI200" data-color="black" class="difficulty-button">
-                        <span>IA Faible (200)</span>
-                    </button>
+                    </div>
                 </div>
-            </div>
-            <button id="back-to-mode-aivsai" class="btn secondary-btn" style="margin-top: 20px;"><i
-                    class="fas fa-arrow-left"></i> Retour Mode</button>
-        </div>
+            </section>
 
-        <!-- Sélection Difficulté IA (après sélection temps) -->
-        <div id="difficulty-selection" class="menu-container" style="display:none;">
-            <h2>Niveau de l'IA</h2>
-            <div class="difficulty-options">
-                <button data-difficulty="Learn" class="difficulty-button difficulty-learn"><span>Léo Apprenti
-                        (600)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:5%"></div>
+            <!-- Right Panel: Player Info & Controls (Mobile Bottom) -->
+            <section class="panel player-panel">
+                <div class="player-card" id="bottom-player-card">
+                    <div class="avatar-container">
+                        <i class="fas fa-user"></i>
                     </div>
-                </button>
-                <button data-difficulty="Noob" class="difficulty-button"><span>Jean Noob (800)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:10%"></div>
+                    <div class="player-info">
+                        <div class="name-row">
+                            <span class="player-name">Vous</span>
+                            <span class="player-rating">1200</span>
+                        </div>
+                        <div class="captured-pieces" id="captured-bottom"></div>
                     </div>
-                </button>
-                <button data-difficulty="Easy" class="difficulty-button"><span>Pierre Facile (1000)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:25%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Regular" class="difficulty-button"><span>Marc Normal (1200)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:40%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Hard" class="difficulty-button"><span>Luc Difficile (1400)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:60%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Very Hard" class="difficulty-button"><span>Victor T. Difficile (1600)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:75%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Super Hard" class="difficulty-button"><span>Sacha Expert (1800)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:85%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Magnus Carlsen" class="difficulty-button"><span>M. Carlsen (2850)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:95%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Unbeatable" class="difficulty-button"><span>Invinci Bill (3000)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar" style="width:100%"></div>
-                    </div>
-                </button>
-                <button data-difficulty="Adaptative" class="difficulty-button"><span>Adam Adaptatif (Var)</span>
-                    <div class="level-indicator">
-                        <div class="level-bar adaptive"></div>
-                    </div>
-                </button>
-                <button data-difficulty="AI100" class="difficulty-button">
-                    <span>IA Faible (100)</span>
-                </button>
-                <button data-difficulty="AI200" class="difficulty-button">
-                    <span>IA Faible (200)</span>
-                </button>
-            </div>
-            <button id="back-to-time" class="btn secondary-btn" style="margin-top: 20px;"><i
-                    class="fas fa-arrow-left"></i> Retour Temps</button>
-        </div>
-
-        <!-- Structure Principale du Jeu -->
-        <div class="game-layout" style="display: none;"> <!-- Initially hidden -->
-            <!-- Colonne Gauche (Joueur Noir) -->
-            <div class="left-sidebar">
-                <div class="player-info player-info-black"> <!-- Classe ajoutée -->
-                    <div class="player-avatar"><i class="fas fa-user"></i></div>
-                    <div class="player-details">
-                        <span class="player-name">Joueur Noir</span>
-                        <span class="player-rating">1200</span> <!-- Rating Noir -->
-                    </div>
-                    <div id="black-time" class="time-display">--:--</div>
+                    <div class="timer" id="bottom-timer">10:00</div>
                 </div>
-                <!-- Nouvelle chat bubble pour la réaction textuelle de l'IA -->
-                <div id="black-chat-bubble" class="chat-bubble chat-bubble-black" style="display: none;"></div>
-                <div id="captured-white" class="captured-pieces"></div> <!-- Pièces Blanches capturées par Noir -->
-            </div>
+                <!-- Chat Bubble for Player (mostly for consistency) -->
+                <div id="white-chat-bubble" class="chat-bubble right" style="display: none;"></div>
 
-            <!-- Zone Centrale (Échiquier) -->
-            <div class="game-center">
-                <div class="board-wrapper">
-                    <div id="game-status" class="game-status">Statut : En attente</div>
-                    <div id="progress-bar" class="progress-container">
-                        <div id="white-progress" class="progress-bar white"></div>
-                        <div id="black-progress" class="progress-bar black"></div>
-                        <span id="score-advantage"></span>
-                    </div>
-                    <br>
-                    <div id="chessboard"></div>
-                </div>
-            </div>
-
-            <!-- Colonne Droite (Joueur Blanc, Contrôles, Historique) -->
-            <div class="right-sidebar">
-                <div class="player-info player-info-white">
-                    <div class="player-avatar"><i class="fas fa-user"></i></div>
-                    <div class="player-details">
-                        <span class="player-name">Joueur Blanc</span>
-                        <span class="player-rating">1200</span>
-                    </div>
-                    <div id="white-time" class="time-display">--:--</div>
-                    <!-- Bulle de Chat Blanc -->
-                    <div id="white-chat-bubble" class="chat-bubble chat-bubble-white" style="display: none;">...</div>
-                </div>
-                <div id="captured-black" class="captured-pieces"></div>
-
-                <!-- Contrôles de Partie -->
-                <div class="game-controls">
-                    <button id="undo-button" disabled title="Annuler le dernier coup"><i
-                            class="fas fa-undo"></i></button>
-                    <button id="analyze-button" disabled title="Analyser la partie (après fin)"><i
-                            class="fas fa-search"></i></button> <!-- Review button -->
-                    <button id="export-button" disabled title="Exporter PGN"><i class="fas fa-download"></i></button>
-                    <!-- Export PGN button -->
-                    <button id="resign-button" disabled title="Abandonner la partie"><i
-                            class="fas fa-flag"></i></button>
-                    <button id="hint-button" title="Indice" style="display: none;"><i
-                            class="fas fa-lightbulb"></i></button>
-                    <button id="next-puzzle-button" title="Puzzle Suivant" style="display: none;"><i
-                            class="fas fa-forward"></i></button>
-                    <button id="exit-puzzle-button" title="Quitter Puzzles" style="display: none;"><i
-                            class="fas fa-times-circle"></i></button>
+                <div class="game-controls-bar">
+                    <button id="undo-button" class="ctrl-btn" title="Annuler"><i class="fas fa-undo"></i></button>
+                    <button id="resign-button" class="ctrl-btn" title="Abandonner"><i class="fas fa-flag"></i></button>
+                    <button id="analyze-button" class="ctrl-btn" title="Analyser" disabled><i
+                            class="fas fa-search"></i></button>
+                    <button id="export-button" class="ctrl-btn" title="Exporter PGN" disabled><i
+                            class="fas fa-download"></i></button>
                 </div>
 
-                <!-- Live Analysis Display (for Analysis Board mode) -->
-                <div id="live-analysis-display" class="analysis-info" style="display: none; margin-top: 15px; padding: 10px; font-size: 0.9em;">
-                    <h3>Analyse en Direct</h3>
-                    <div id="live-analysis-score" style="font-weight: bold; margin-bottom: 5px;">Score: N/A</div>
-                    <div id="live-analysis-best-move" style="margin-bottom: 5px;">Meilleur: <span>N/A</span></div>
-                    <div id="live-analysis-classification" style="font-style: italic;">Classification: N/A</div>
-                </div>
-
-                <!-- Historique des Coups -->
-                <div class="moves-container">
+                <div class="move-history-card">
                     <h3>Historique</h3>
-                    <ol id="move-list"></ol>
+                    <div class="move-list-scroll">
+                        <ol id="move-list" class="move-list"></ol>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- New Game / Menu Overlay (Initially visible) -->
+        <div id="main-menu-overlay" class="fullscreen-menu">
+            <div class="menu-content glass-panel">
+                <h2 class="menu-title">Nouvelle Partie</h2>
+
+                <div class="menu-section">
+                    <h3>Mode de jeu</h3>
+                    <div class="mode-selector">
+                        <label class="mode-option">
+                            <input type="radio" name="game-mode" value="ai" checked>
+                            <span class="mode-card">
+                                <i class="fas fa-robot"></i>
+                                <span>Vs Ordi</span>
+                            </span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="game-mode" value="human">
+                            <span class="mode-card">
+                                <i class="fas fa-user-friends"></i>
+                                <span>Vs Ami</span>
+                            </span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="game-mode" value="ai-vs-ai">
+                            <span class="mode-card">
+                                <i class="fas fa-microchip"></i>
+                                <span>IA vs IA</span>
+                            </span>
+                        </label>
+                    </div>
                 </div>
 
-                <!-- Accuracy Graph -->
-                <div id="accuracy-graph-container" style="margin-top: 15px; display: none;">
-                     <h4 style="text-align: center; margin-bottom: 5px;">Précision</h4>
-                     <canvas id="accuracy-graph" width="280" height="100" style="background-color: var(--secondary-color); border-radius: 4px;"></canvas>
+                <div id="time-control-section" class="menu-section">
+                    <h3>Cadence</h3>
+                    <div class="time-selector">
+                        <button class="time-btn" data-time="bullet">
+                            <i class="fas fa-bolt"></i> 1 min
+                        </button>
+                        <button class="time-btn" data-time="blitz">
+                            <i class="fas fa-fire"></i> 3 min
+                        </button>
+                        <button class="time-btn active" data-time="standard">
+                            <i class="fas fa-stopwatch"></i> 10 min
+                        </button>
+                        <button class="time-btn" data-time="unlimited">
+                            <i class="fas fa-infinity"></i> Illimité
+                        </button>
+                        <button class="time-btn" data-time="custom">
+                            <i class="fas fa-cog"></i> Personnalisé
+                        </button>
+                    </div>
+                    <!-- Custom Time Inputs (Hidden by default) -->
+                    <div id="custom-time-inputs" class="custom-inputs hidden" style="margin-top: 10px; display: none;">
+                        <input type="number" id="custom-min" placeholder="Min" min="0" value="10" class="input-small">
+                        <input type="number" id="custom-inc" placeholder="Inc (s)" min="0" value="0"
+                            class="input-small">
+                    </div>
+                </div>
+
+                <!-- Single Difficulty (Human vs AI) -->
+                <div id="difficulty-section" class="menu-section">
+                    <h3>Niveau</h3>
+                    <input type="range" id="difficulty-slider" min="1" max="10" value="4" class="slider">
+                    <div class="difficulty-label">Niveau: <span id="difficulty-name">Intermédiaire</span></div>
+                </div>
+
+                <!-- Dual Difficulty (AI vs AI) -->
+                <div id="ai-vs-ai-section" class="menu-section" style="display: none;">
+                    <h3>Niveau Blancs</h3>
+                    <input type="range" id="ai-white-slider" min="1" max="10" value="5" class="slider">
+                    <div class="difficulty-label">Niveau: <span id="ai-white-name">Intermédiaire</span></div>
+
+                    <h3 style="margin-top:10px;">Niveau Noirs</h3>
+                    <input type="range" id="ai-black-slider" min="1" max="10" value="5" class="slider">
+                    <div class="difficulty-label">Niveau: <span id="ai-black-name">Intermédiaire</span></div>
+                </div>
+
+                <button id="start-game-btn" class="btn-large primary-btn">
+                    <i class="fas fa-play"></i> Jouer
+                </button>
+
+                <div class="menu-footer">
+                    <a href="review.html" id="analysis-mode-btn" class="btn secondary-btn"
+                        style="width: 100%; text-align: center; text-decoration: none;">
+                        <i class="fas fa-search"></i> Plateau d'analyse
+                    </a>
                 </div>
             </div>
         </div>
 
-        <!-- Statistiques (Optionnel, peut être intégré ailleurs) -->
-        <div id="statistics" class="stats-container" style="display: none;"> <!-- Initially hidden -->
-            <h2>Statistiques (Vs IA)</h2>
-            <div class="stats-grid">
-                <div class="stat-item"><span class="stat-label">Parties</span><span id="games-played"
-                        class="stat-value">0</span></div>
-                <div class="stat-item"><span class="stat-label">Victoires</span><span id="wins"
-                        class="stat-value">0</span></div>
-                <div class="stat-item"><span class="stat-label">Défaites</span><span id="losses"
-                        class="stat-value">0</span></div>
-                <div class="stat-item"><span class="stat-label">Nuls</span><span id="draws" class="stat-value">0</span>
+        <!-- Hidden Settings Modal -->
+        <div id="settings-modal" class="modal-overlay hidden">
+            <div class="modal-card glass-panel">
+                <div class="modal-header">
+                    <h3>Paramètres</h3>
+                    <button class="close-modal"><i class="fas fa-times"></i></button>
                 </div>
-                <div class="stat-item" style="grid-column: 1 / -1;"><span class="stat-label">Mon Elo</span><span
-                        id="player-elo-stats" class="stat-value">1200</span></div>
+                <div class="modal-body">
+                    <div class="setting-row">
+                        <span>Son</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="sound-toggle" checked>
+                            <label for="sound-toggle"></label>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <span>Rotation auto (JcJ)</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="flip-board-toggle" checked>
+                            <label for="flip-board-toggle"></label>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <span>Rendu des pièces</span>
+                        <select id="piece-style-select" class="dropdown">
+                            <option value="png">Standard (PNG)</option>
+                            <option value="ascii">Rétro (ASCII)</option>
+                        </select>
+                    </div>
+                    <div class="setting-row">
+                        <span>Délai IA</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="ai-delay-toggle" checked>
+                            <label for="ai-delay-toggle"></label>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 
-    </div> <!-- Fin app-container principal -->
-
-    <!-- Modales -->
-    <div id="promotion-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h3>Choisissez une pièce</h3>
+        <!-- Promotion Modal -->
+        <div id="promotion-modal" class="modal-overlay hidden">
+            <div class="modal-card compact glass-panel">
+                <h3>Promotion</h3>
+                <div class="promotion-choices">
+                    <!-- Injected via JS -->
+                </div>
             </div>
-            <div class="promotion-options"></div>
-            <!-- Add cancel button? -->
         </div>
+
+        <!-- Game End Modal -->
+        <div id="game-end-modal" class="modal-overlay hidden">
+            <div class="modal-card glass-panel text-center">
+                <h2 id="end-title">Victoire !</h2>
+                <p id="end-reason">Par échec et mat</p>
+                <div class="btn-group">
+                    <button id="modal-play-again" class="btn primary-btn">Rejouer</button>
+                    <button id="modal-analyze" class="btn secondary-btn">Analyser</button>
+                    <button id="modal-menu" class="btn text-btn">Menu Principal</button>
+                </div>
+            </div>
+        </div>
+
     </div>
-
-    <div id="game-end-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h3 id="game-end-message"></h3>
-            </div>
-            <div class="modal-body">
-                <!-- Maybe show final position snapshot or scores? -->
-            </div>
-            <div class="modal-footer">
-                <button id="analyze-game-modal-button" class="btn secondary-btn"><i class="fas fa-search"></i>
-                    Analyser</button>
-                <button id="play-again" class="btn primary-btn"><i class="fas fa-redo"></i> Rejouer</button>
-                <button id="main-menu-button" class="btn secondary-btn"><i class="fas fa-list"></i> Menu
-                    Principal</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Custom Time Modal -->
-    <div id="custom-time-modal" class="modal"> <!-- Inline style removed -->
-        <div class="modal-content">
-            <h2>Temps Personnalisé</h2>
-            <div class="custom-time-input-group">
-                <label for="custom-minutes">Minutes:</label>
-                <input type="number" id="custom-minutes" min="0" max="180" value="10">
-            </div>
-            <div class="custom-time-input-group">
-                <label for="custom-seconds">Secondes:</label>
-                <input type="number" id="custom-seconds" min="0" max="59" value="0">
-            </div>
-            <div class="custom-time-input-group">
-                <label for="custom-increment">Incrément (sec):</label>
-                <input type="number" id="custom-increment" min="0" max="60" value="0">
-            </div>
-            <div class="modal-buttons">
-                 <button type="button" id="confirm-custom-time" class="menu-button">Confirmer</button>
-                 <button type="button" id="back-to-time-from-custom" class="menu-button secondary-button"><i class="fas fa-arrow-left"></i> Retour</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Conteneur pour les Toasts -->
-    <div class="toast-container"></div>
 
     <!-- Scripts -->
     <script type="module" src="chess.js"></script>
     <script type="module">
-        // Expose chess.js globally if needed by other non-module scripts (less ideal)
         import { Chess } from './chess.js';
         window.Chess = Chess;
     </script>
     <script src="scripts.js" type="module"></script>
-    <!-- stockfish.wasm.js is loaded as a worker inside scripts-v1.js -->
-
+    <script src="dfws-bridge.js" type="module"></script>
 </body>
 
 </html>
