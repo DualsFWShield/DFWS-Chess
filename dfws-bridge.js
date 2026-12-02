@@ -41,6 +41,15 @@ DFWSEngine.registerGlassTargets([
   { selector: '.modal-overlay:not(.hidden) .modal-card', kind: 'modal', depth: 14, strength: 62, chromaticAberration: 3, blur: 3.5, saturate: 1.8, brightness: 1.05 }
 ]);
 
+const timeSelector = document.querySelector('.time-selector');
+if (timeSelector) {
+  DFWSShell.attachSlidingPill(timeSelector, {
+    itemSelector: '.time-btn',
+    activeClass: 'active',
+    pillClass: 'dfws-sliding-pill'
+  });
+}
+
 const themeToggle = document.getElementById('theme-toggle');
 if (themeToggle) {
   themeToggle.addEventListener('click', (e) => {
