@@ -79,3 +79,27 @@ document.getElementById('btn-dfwchess-appearance')?.addEventListener('click', ()
     });
   }
 });
+
+// Sync Chess Elo & Turn to Android Home-Screen Widget & Nothing Glyph Toy
+function syncDFWChessWidget() {
+  try {
+    const plugin = window.Capacitor?.Plugins?.DFWWidget;
+    if (!plugin?.updateWidget) return;
+    const elo = localStorage.getItem('chess-player-rating') || '1200';
+    const statusText = document.querySelector('#status, .game-status')?.textContent?.trim() || '';
+    const isBlack = /black|noir/i.test(statusText);
+    const pgn = localStorage.getItem('reviewGamePGN') || '';
+    const moveNums = pgn.match(/\b\d+\./g);
+    const movesCount = moveNums ? `${moveNums.length} coups` : 'Partie prête';
+    plugin.updateWidget({
+      elo: String(elo),
+      turnLabel: statusText || (isBlack ? 'Trait aux Noirs' : 'Trait aux Blancs'),
+      turnShort: isBlack ? 'B' : 'W',
+      movesCount
+    }).catch(() => {});
+  } catch (_) {}
+}
+window.addEventListener('load', () => setTimeout(syncDFWChessWidget, 1500));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') syncDFWChessWidget();
+});
