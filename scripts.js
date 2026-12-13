@@ -733,11 +733,32 @@ function undoMove() {
     updateUI();
 }
 
+function syncDFWChessNativeWidget() {
+    try {
+        const plugin = window.Capacitor?.Plugins?.DFWWidget;
+        if (!plugin?.updateWidget) return;
+        const elo = localStorage.getItem('chess-player-rating') || '1200';
+        const turn = (typeof game !== 'undefined' && game?.turn) ? game.turn() : 'w';
+        const historyLen = (typeof game !== 'undefined' && game?.history) ? game.history().length : 0;
+        const isOver = typeof gameState !== 'undefined' && Boolean(gameState?.isGameOver);
+        const turnLabel = isOver
+            ? 'Partie terminée'
+            : (turn === 'b' ? 'Trait aux Noirs' : 'Trait aux Blancs');
+        plugin.updateWidget({
+            elo: String(elo),
+            turnLabel,
+            turnShort: turn === 'b' ? 'B' : 'W',
+            movesCount: `${historyLen} coup${historyLen > 1 ? 's' : ''}`
+        }).catch(() => {});
+    } catch (_) {}
+}
+
 function updateUI() {
     updateTimerDisplay();
     updateMoveList();
     updateCapturedPieces();
     updateProgressBar();
+    syncDFWChessNativeWidget();
 }
 
 function updateMoveList() {
@@ -804,3 +825,8 @@ function updateProgressBar() {
     elements.progress.score.textContent = (score > 0 ? '+' : '') + score;
     elements.progress.score.style.opacity = Math.abs(score) > 0.5 ? 1 : 0;
 }
+
+setTimeout(syncDFWChessNativeWidget, 1000);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') syncDFWChessNativeWidget();
+});
