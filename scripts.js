@@ -10,6 +10,7 @@ let boardConfig = {
 
 let gameSettings = {
     mode: 'ai', // 'ai', 'human', 'ai-vs-ai'
+    bot: 'stockfish', // 'stockfish', 'gotham', 'mittens'
     timeControl: 'standard', // bullet, blitz, standard, unlimited, custom
     difficulty: 4, // 1-10
     aiDifficultyWhite: 5,
@@ -18,7 +19,8 @@ let gameSettings = {
     aiColor: 'black', // for ai mode
     soundEnabled: true,
     autoFlip: true,
-    aiDelay: true
+    aiDelay: true,
+    evilAlways: false
 };
 
 // --- DOM Elements Cache ---
@@ -56,6 +58,7 @@ const elements = {
     menu: {
         inputs: {
             mode: document.querySelectorAll('input[name="game-mode"]'),
+            bot: document.querySelectorAll('input[name="ai-bot"]'),
             time: document.querySelectorAll('.time-btn'),
             difficulty: document.getElementById('difficulty-slider'),
             customInputs: document.getElementById('custom-time-inputs'),
@@ -66,6 +69,7 @@ const elements = {
         },
         sections: {
             time: document.getElementById('time-control-section'),
+            bot: document.getElementById('bot-section'),
             difficulty: document.getElementById('difficulty-section'),
             aiVsAi: document.getElementById('ai-vs-ai-section')
         },
@@ -95,7 +99,8 @@ let gameState = {
     isGameOver: false,
     stockfish: null,
     isEngineReady: false,
-    isEngineThinking: false
+    isEngineThinking: false,
+    generation: 0
 };
 
 // --- Initialization ---
@@ -103,6 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initChess();
     initUI();
     initEngine();
+    initEvaluator();
 
     // Check saved theme
     const savedTheme = localStorage.getItem('theme');
@@ -129,6 +135,9 @@ function initUI() {
     elements.controls.resign.addEventListener('click', resignGame);
     elements.controls.theme.addEventListener('click', toggleTheme);
     elements.controls.settings.addEventListener('click', () => toggleModal('settings', true));
+
+    // Evil avatar setting
+    initEvilAlwaysSetting();
 
     // Analysis & Export
     elements.controls.analyze.addEventListener('click', saveAndAnalyze);
@@ -167,6 +176,14 @@ function setupMenuListeners() {
         input.addEventListener('change', (e) => {
             gameSettings.mode = e.target.value;
             updateMenuVisibility();
+        });
+    });
+
+    // Bot Selection
+    elements.menu.inputs.bot.forEach(input => {
+        input.addEventListener('change', (e) => {
+            gameSettings.bot = e.target.value;
+            applyBotUI();
         });
     });
 
@@ -228,15 +245,20 @@ function updateMenuVisibility() {
     const diffSection = elements.menu.sections.difficulty;
     const aiSection = elements.menu.sections.aiVsAi;
 
+    const botSection = elements.menu.sections.bot;
+
     if (mode === 'human') {
         diffSection.style.display = 'none';
         aiSection.style.display = 'none';
+        if (botSection) botSection.style.display = 'none';
     } else if (mode === 'ai-vs-ai') {
         diffSection.style.display = 'none';
         aiSection.style.display = 'block';
+        if (botSection) botSection.style.display = 'none';
     } else { // 'ai'
         diffSection.style.display = 'block';
         aiSection.style.display = 'none';
+        if (botSection) botSection.style.display = 'block';
     }
 }
 
@@ -286,6 +308,10 @@ function startGame() {
     gameState.lastMove = null;
     gameState.selectedSquare = null;
     gameState.increment = 0;
+    gameState.generation++;
+    cancelBlunderCheck();
+    cancelLaserEffect();
+    applyBotUI();
 
     // Time Setup
     if (gameSettings.timeControl === 'custom') {
@@ -310,6 +336,7 @@ function startGame() {
     updateUI();
     startTimer();
     updateControlsState();
+    maybePrefetchHumanPosition();
 
     checkEngineTurn();
 }
@@ -364,7 +391,11 @@ function updateTimerDisplay() {
     elements.timers.top.classList.toggle('low', topTime < 30);
 }
 
-function finalizeMove(from, to, promotion = 'q') {
+function finalizeMove(from, to, promotion = 'q', source = 'human') {
+    const fenBefore = game.fen();
+    const movingColor = game.turn();
+    const plyBefore = gameState.history.length;
+
     const move = game.move({
         from: from,
         to: to,
@@ -393,7 +424,12 @@ function finalizeMove(from, to, promotion = 'q') {
         updateUI();
         checkGameEnd();
 
+        if (source === 'human' && gameSettings.mode === 'ai' && !gameState.isGameOver) {
+            scheduleBlunderCheck(fenBefore, game.fen(), move, movingColor, plyBefore + 1, gameState.generation);
+        }
+
         if (!gameState.isGameOver) {
+            maybePrefetchHumanPosition();
             checkEngineTurn();
         }
     } else {
@@ -451,7 +487,7 @@ function onEngineMove(moveString) {
     const to = moveString.substring(2, 4);
     const promo = moveString.length > 4 ? moveString[4] : 'q';
 
-    finalizeMove(from, to, promo);
+    finalizeMove(from, to, promo, 'engine');
     gameState.isEngineThinking = false;
 }
 
@@ -728,6 +764,9 @@ function undoMove() {
         const move = game.undo();
         if (move) gameState.history.pop();
     }
+    gameState.generation++;
+    cancelBlunderCheck();
+    cancelLaserEffect();
     renderBoard();
     gameState.selectedSquare = null;
     updateUI();
@@ -830,3 +869,538 @@ setTimeout(syncDFWChessNativeWidget, 1000);
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') syncDFWChessNativeWidget();
 });
+
+// ===================================================================
+// EVIL BOTS, BLUNDER EVALUATION & LASER EFFECT
+// ===================================================================
+
+const AI_BOTS = {
+    stockfish: {
+        id: 'stockfish',
+        displayName: 'Adversaire',
+        rating: 1200,
+        normalImage: null,
+        evilImage: null
+    },
+    gotham: {
+        id: 'gotham',
+        displayName: 'Gotham Chess',
+        rating: 2800,
+        normalImage: 'img/Gotham%20Chess.webp',
+        evilImage: 'img/Evil%20Gotham.png',
+        laserColor: '#ff1a1a',
+        laserPitch: 1900,
+        laserQuips: [
+            "I am Levy. Chess Levy.",
+            "THE ROOK THE ROOK THE ROOK THE ROOK THE ROOK",
+            "AND HE SACRIFICES THE ROOOOOOOK!",
+            "THE ROOK3! THE ROOK3! THE ROOK3!",
+            "AND HE SACRIFICES... EVERYTHING.",
+            "OH MY GOD. THE ROOK. THE ROOK. THE ROOK.",
+            "CHECKMATE IN 37! TRUST THE PROCESS!",
+            "THAT'S A BLUNDER! CALL THE POLICE!",
+            "THIS IS THE GREATEST MOVE IN CHESS HISTORY... NOT.",
+            "I AM LEVY. CHESS LEVY. AND YOU JUST BLUNDERED."
+        ]
+    },
+    mittens: {
+        id: 'mittens',
+        displayName: 'Mittens',
+        rating: 3200,
+        normalImage: 'img/Mittens.webp',
+        evilImage: 'img/Evil%20Mittens.png',
+        laserColor: '#ff1a1a',
+        laserPitch: 2100,
+        laserQuips: [
+            "I am Mittens. Chess Mittens.",
+            "THE ROOK THE ROOK THE ROOK THE ROOK THE ROOK",
+            "AND HE SACRIFICES THE ROOOOOOOK... MIAOU.",
+            "THE ROOK3! THE ROOK3! THE ROOK3!",
+            "AND HE SACRIFICES... THE CATNIP!",
+            "MITTENS DOES NOT APPROVE. LASER GO BRRRR.",
+            "YOU JUST HUNG A PIECE. BOLD STRATEGY.",
+            "SKILL ISSUE. MIAOU.",
+            "MY GRANDMA PLAYS BETTER. SHE'S A CAT.",
+            "9.6% ACCURACY. IMPRESSIVE. MIAOU.",
+            "MITTENS SEES ALL. AND SHOOTS."
+        ]
+    }
+};
+
+const EVAL_DEPTH = 8;
+const BLUNDER_THRESHOLD = 150; // centipawns lost = stupid move
+const EVAL_CACHE_LIMIT = 80;
+
+const evaluator = {
+    worker: null,
+    ready: false,
+    queue: [],
+    active: null,
+    cache: new Map(),
+    lastScore: null
+};
+
+let blunderCheckSeq = 0;
+let quipTimer = null;
+let laserTimeout = null;
+let audioCtx = null;
+
+// Bots that already revealed their corrupted face stay that way permanently.
+let corruptedBots = {};
+try {
+    corruptedBots = JSON.parse(localStorage.getItem('corruptedBots') || '{}') || {};
+} catch (_) {
+    corruptedBots = {};
+}
+
+function saveCorruptedBots() {
+    try {
+        localStorage.setItem('corruptedBots', JSON.stringify(corruptedBots));
+    } catch (_) { }
+}
+
+function getActiveBot() {
+    const bot = AI_BOTS[gameSettings.bot];
+    return (bot && bot.id !== 'stockfish') ? bot : null;
+}
+
+function initEvilAlwaysSetting() {
+    const toggle = document.getElementById('evil-always-toggle');
+    if (!toggle) return;
+    gameSettings.evilAlways = localStorage.getItem('evilAlways') === '1';
+    toggle.checked = gameSettings.evilAlways;
+    applyBotUI();
+    toggle.addEventListener('change', () => {
+        gameSettings.evilAlways = toggle.checked;
+        localStorage.setItem('evilAlways', toggle.checked ? '1' : '0');
+        applyBotUI();
+    });
+}
+
+function applyBotUI(forceEvil = null) {
+    const bot = AI_BOTS[gameSettings.bot] || AI_BOTS.stockfish;
+    const avatar = document.getElementById('top-avatar');
+    const nameEl = document.getElementById('top-player-name');
+    const ratingEl = document.getElementById('top-player-rating');
+    const isImageBot = !!(bot.normalImage || bot.evilImage);
+    const showEvil = forceEvil === true || !!corruptedBots[bot.id] || gameSettings.evilAlways;
+
+    if (avatar) {
+        avatar.classList.toggle('has-avatar', isImageBot);
+        avatar.classList.toggle('bot-gotham', bot.id === 'gotham');
+        avatar.classList.toggle('bot-mittens', bot.id === 'mittens');
+        if (isImageBot) {
+            const src = (showEvil && bot.evilImage) ? bot.evilImage : bot.normalImage;
+            const existing = avatar.querySelector('img');
+            if (!existing || existing.getAttribute('src') !== src) {
+                avatar.innerHTML = `<img src="${src}" alt="${bot.displayName}">`;
+            }
+        } else {
+            if (!avatar.querySelector('i.fa-user-secret')) {
+                avatar.innerHTML = '<i class="fas fa-user-secret"></i>';
+            }
+        }
+    }
+    if (nameEl) nameEl.textContent = bot.displayName;
+    if (ratingEl) ratingEl.textContent = bot.rating;
+}
+
+function initEvaluator() {
+    try {
+        if (typeof Worker === 'undefined') {
+            console.warn('[Evaluator] Web Workers not supported');
+            return;
+        }
+        evaluator.worker = new Worker('stockfish.wasm.js');
+        evaluator.worker.onmessage = (e) => {
+            const data = e.data;
+            const lines = typeof data === 'string' ? data.split('\n') : [String(data)];
+            for (const line of lines) handleEvaluatorLine(line.trim());
+        };
+        evaluator.worker.onerror = (err) => {
+            console.error('[Evaluator] Worker error:', err);
+            const job = evaluator.active;
+            evaluator.active = null;
+            if (job) job.reject(new Error('Evaluator worker error'));
+            while (evaluator.queue.length) evaluator.queue.shift().reject(new Error('Evaluator worker error'));
+        };
+        evaluator.worker.postMessage('uci');
+    } catch (err) {
+        console.error('[Evaluator] Init failed:', err);
+        evaluator.worker = null;
+    }
+}
+
+function handleEvaluatorLine(line) {
+    if (!line) return;
+    if (line === 'uciok') {
+        evaluator.worker.postMessage('isready');
+    } else if (line === 'readyok') {
+        evaluator.ready = true;
+        pumpEvaluator();
+    } else if (line.startsWith('info')) {
+        if (line.includes(' score ') && !/lowerbound|upperbound/.test(line)) {
+            const cpMatch = line.match(/score cp (-?\d+)/);
+            const mateMatch = line.match(/score mate (-?\d+)/);
+            if (cpMatch) evaluator.lastScore = { cp: parseInt(cpMatch[1], 10), mate: null };
+            else if (mateMatch) evaluator.lastScore = { cp: null, mate: parseInt(mateMatch[1], 10) };
+        }
+    } else if (line.startsWith('bestmove')) {
+        const job = evaluator.active;
+        evaluator.active = null;
+        const score = evaluator.lastScore || { cp: 0, mate: null };
+        if (job) job.resolve(score);
+        pumpEvaluator();
+    }
+}
+
+function pumpEvaluator() {
+    if (!evaluator.worker || !evaluator.ready || evaluator.active || evaluator.queue.length === 0) return;
+    const job = evaluator.queue.shift();
+    evaluator.active = job;
+    evaluator.lastScore = null;
+    evaluator.worker.postMessage(`position fen ${job.fen}`);
+    evaluator.worker.postMessage(`go depth ${EVAL_DEPTH}`);
+}
+
+function evaluateFen(fen) {
+    if (!evaluator.worker) return Promise.reject(new Error('Evaluator unavailable'));
+    if (evaluator.cache.has(fen)) return evaluator.cache.get(fen);
+
+    const promise = new Promise((resolve, reject) => {
+        evaluator.queue.push({ fen, resolve, reject });
+        pumpEvaluator();
+    });
+
+    evaluator.cache.set(fen, promise);
+    promise.catch(() => evaluator.cache.delete(fen));
+
+    if (evaluator.cache.size > EVAL_CACHE_LIMIT) {
+        evaluator.cache.delete(evaluator.cache.keys().next().value);
+    }
+    return promise;
+}
+
+function scoreToWhite(score, turn) {
+    let value;
+    if (score.mate !== null && score.mate !== undefined) {
+        value = score.mate > 0 ? 10000 : -10000;
+    } else {
+        value = score.cp ?? 0;
+    }
+    return turn === 'w' ? value : -value;
+}
+
+function maybePrefetchHumanPosition() {
+    if (gameSettings.mode !== 'ai' || gameState.isGameOver) return;
+    if (!getActiveBot()) return;
+    const humanColor = gameSettings.aiColor === 'white' ? 'b' : 'w';
+    if (game.turn() !== humanColor) return;
+    evaluateFen(game.fen()).catch(() => { });
+}
+
+function cancelBlunderCheck() {
+    blunderCheckSeq++;
+}
+
+function scheduleBlunderCheck(fenBefore, fenAfter, move, playerColor, plyAfter, generation) {
+    const botDef = getActiveBot();
+    if (!botDef || !evaluator.worker) return;
+
+    const checkId = ++blunderCheckSeq;
+    const turnBefore = fenBefore.split(' ')[1];
+    const turnAfter = fenAfter.split(' ')[1];
+
+    Promise.all([evaluateFen(fenBefore), evaluateFen(fenAfter)])
+        .then(([beforeScore, afterScore]) => {
+            if (checkId !== blunderCheckSeq) return;
+            if (generation !== gameState.generation) return;
+            if (gameState.history.length !== plyAfter) return;
+
+            const whiteBefore = scoreToWhite(beforeScore, turnBefore);
+            const whiteAfter = scoreToWhite(afterScore, turnAfter);
+            const beforePlayer = playerColor === 'w' ? whiteBefore : -whiteBefore;
+            const afterPlayer = playerColor === 'w' ? whiteAfter : -whiteAfter;
+            const drop = beforePlayer - afterPlayer;
+
+            if (drop >= BLUNDER_THRESHOLD) {
+                fireLaser(botDef, move, drop);
+            }
+        })
+        .catch((err) => console.warn('[Evaluator]', err));
+}
+
+function fireLaser(botDef, move, drop) {
+    const overlay = document.getElementById('laser-overlay');
+    const avatarEl = document.getElementById('top-avatar');
+    if (!overlay || !avatarEl) return;
+
+    const targetSq = document.querySelector(`.square[data-coord="${move.to}"]`);
+    const targetEl = targetSq || elements.board;
+    if (!targetEl) return;
+
+    cancelLaserEffect();
+
+    // Reveal the corrupted face permanently once the bot has fired.
+    corruptedBots[botDef.id] = true;
+    saveCorruptedBots();
+    applyBotUI(true);
+
+    const avatarRect = avatarEl.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const x1 = avatarRect.left + avatarRect.width / 2;
+    const y1 = avatarRect.top + avatarRect.height / 2;
+    const x2 = targetRect.left + targetRect.width / 2;
+    const y2 = targetRect.top + targetRect.height / 2;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const distance = Math.hypot(dx, dy) || 1;
+    const nx = -dy / distance;
+    const ny = dx / distance;
+    const srcSpread = Math.max(4, avatarRect.width * 0.2);
+    const dstSpread = Math.max(3, targetRect.width * 0.1);
+    const color = botDef.laserColor || '#ff1a1a';
+    const svgNS = 'http://www.w3.org/2000/svg';
+
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('class', 'laser-svg');
+    svg.setAttribute('width', window.innerWidth);
+    svg.setAttribute('height', window.innerHeight);
+    svg.setAttribute('viewBox', `0 0 ${window.innerWidth} ${window.innerHeight}`);
+
+    // Two beams fired from both eyes of the bot.
+    const beams = [
+        {
+            sx: x1 - nx * srcSpread,
+            sy: y1 - ny * srcSpread,
+            ex: x2 - nx * dstSpread,
+            ey: y2 - ny * dstSpread
+        },
+        {
+            sx: x1 + nx * srcSpread,
+            sy: y1 + ny * srcSpread,
+            ex: x2 + nx * dstSpread,
+            ey: y2 + ny * dstSpread
+        }
+    ];
+
+    const layers = [
+        { cls: 'laser-glow', width: 20, opacity: 0.4, stroke: color },
+        { cls: 'laser-mid', width: 8, opacity: 0.9, stroke: '#ff3b3b' },
+        { cls: 'laser-core', width: 3, opacity: 1, stroke: '#fff2f2' }
+    ];
+
+    const impacts = [];
+    beams.forEach((beam) => {
+        const length = Math.hypot(beam.ex - beam.sx, beam.ey - beam.sy);
+        layers.forEach((layer) => {
+            const line = document.createElementNS(svgNS, 'line');
+            line.setAttribute('x1', beam.sx);
+            line.setAttribute('y1', beam.sy);
+            line.setAttribute('x2', beam.ex);
+            line.setAttribute('y2', beam.ey);
+            line.setAttribute('stroke-dasharray', length);
+            line.setAttribute('class', `laser-line ${layer.cls}`);
+            line.style.stroke = layer.stroke;
+            line.style.strokeWidth = layer.width;
+            line.style.opacity = layer.opacity;
+            line.style.setProperty('--beam-len', length);
+            line.style.setProperty('--laser-color', color);
+            svg.appendChild(line);
+        });
+        const impact = document.createElement('div');
+        impact.className = 'laser-impact';
+        impact.style.left = `${beam.ex}px`;
+        impact.style.top = `${beam.ey}px`;
+        impact.style.setProperty('--laser-color', color);
+        impacts.push(impact);
+    });
+    overlay.appendChild(svg);
+    impacts.forEach((impact) => overlay.appendChild(impact));
+
+    avatarEl.classList.add('firing');
+    const boardPanel = document.querySelector('.board-panel');
+    if (boardPanel) boardPanel.classList.add('laser-shake');
+
+    // Disintegrate the piece that was hit by the beams.
+    const hitPiece = targetEl.querySelector('.piece');
+    if (hitPiece) disintegratePiece(hitPiece, targetRect);
+
+    laserTimeout = setTimeout(() => {
+        svg.remove();
+        impacts.forEach((impact) => impact.remove());
+        avatarEl.classList.remove('firing');
+        if (boardPanel) boardPanel.classList.remove('laser-shake');
+        laserTimeout = null;
+    }, 480);
+
+    playLaserSound(botDef);
+    showBotQuip(botDef);
+}
+
+function disintegratePiece(pieceEl, rect) {
+    const overlay = document.getElementById('laser-overlay');
+    if (!overlay) return;
+
+    const pieceImage = pieceEl.style.backgroundImage;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const frag = document.createElement('div');
+    frag.className = 'disintegrate-layer';
+    const fragmentCount = 36;
+
+    for (let i = 0; i < fragmentCount; i++) {
+        const p = document.createElement('span');
+        p.className = 'disintegrate-particle';
+        const angle = Math.random() * Math.PI * 2;
+        const dist = rect.width * (0.45 + Math.random() * 1.05);
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist - rect.height * 0.18;
+        const size = rect.width * (0.05 + Math.random() * 0.09);
+        const delay = Math.random() * 50;
+        const duration = 520 + Math.random() * 260;
+
+        p.style.left = `${cx + (Math.random() - 0.5) * rect.width * 0.3}px`;
+        p.style.top = `${cy + (Math.random() - 0.5) * rect.height * 0.3}px`;
+        p.style.width = `${size}px`;
+        p.style.height = `${size}px`;
+
+        if (i % 4 === 0) {
+            // Laser sparks
+            p.style.background = i % 8 === 0 ? '#ff2b2b' : '#ffe1e1';
+            p.style.borderRadius = '50%';
+            p.style.boxShadow = '0 0 8px #ff1a1a';
+        } else if (pieceImage) {
+            // Fragments cut from the piece itself
+            p.style.backgroundImage = pieceImage;
+            p.style.backgroundSize = `${rect.width}px ${rect.height}px`;
+            p.style.backgroundPosition = `${-Math.random() * rect.width * 0.6}px ${-Math.random() * rect.height * 0.6}px`;
+            p.style.backgroundRepeat = 'no-repeat';
+            p.style.borderRadius = '2px';
+            p.style.filter = 'brightness(1.25) contrast(1.1)';
+        } else {
+            p.style.background = '#ff2b2b';
+            p.style.borderRadius = '2px';
+        }
+
+        frag.appendChild(p);
+        const spin = (Math.random() - 0.5) * 620;
+        p.animate([
+            { transform: 'translate(-50%, -50%) scale(1) rotate(0deg)', opacity: 1 },
+            {
+                transform: `translate(calc(-50% + ${dx * 0.55}px), calc(-50% + ${dy * 0.55 - 12}px)) scale(${0.85 + Math.random() * 0.35}) rotate(${spin * 0.45}deg)`,
+                opacity: 0.95,
+                offset: 0.45
+            },
+            {
+                transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.12) rotate(${spin}deg)`,
+                opacity: 0
+            }
+        ], {
+            duration,
+            delay,
+            easing: 'cubic-bezier(0.15, 0.65, 0.3, 1)',
+            fill: 'forwards'
+        });
+    }
+    overlay.appendChild(frag);
+    setTimeout(() => frag.remove(), 1150);
+
+    // The hit piece burns away, then reforms if the board was not re-rendered meanwhile.
+    if (pieceEl.isConnected) {
+        pieceEl.animate([
+            { filter: 'brightness(1) drop-shadow(0 0 0 rgba(255, 26, 26, 0))', transform: 'scale(1) rotate(0deg)', opacity: 1 },
+            { filter: 'brightness(2.5) drop-shadow(0 0 14px rgba(255, 26, 26, 0.95))', transform: 'scale(1.12) rotate(0deg)', opacity: 1, offset: 0.28 },
+            { filter: 'brightness(4) drop-shadow(0 0 24px rgba(255, 26, 26, 0.95))', transform: 'scale(0.15) rotate(16deg)', opacity: 0 }
+        ], { duration: 460, easing: 'ease-in', fill: 'forwards' });
+
+        setTimeout(() => {
+            if (!pieceEl.isConnected) return;
+            pieceEl.getAnimations().forEach((anim) => anim.cancel());
+            pieceEl.animate([
+                { opacity: 0, transform: 'scale(0.4)', filter: 'brightness(3)' },
+                { opacity: 1, transform: 'scale(1)', filter: 'brightness(1)' }
+            ], { duration: 340, easing: 'ease-out' });
+        }, 1250);
+    }
+}
+
+function cancelLaserEffect() {
+    if (laserTimeout) {
+        clearTimeout(laserTimeout);
+        laserTimeout = null;
+    }
+    const overlay = document.getElementById('laser-overlay');
+    if (overlay) overlay.innerHTML = '';
+    const avatarEl = document.getElementById('top-avatar');
+    if (avatarEl) avatarEl.classList.remove('firing');
+    const boardPanel = document.querySelector('.board-panel');
+    if (boardPanel) boardPanel.classList.remove('laser-shake');
+    hideBotQuip();
+    applyBotUI();
+}
+
+function showBotQuip(botDef) {
+    const bubble = document.getElementById('black-chat-bubble');
+    if (!bubble || !botDef.laserQuips?.length) return;
+    const quips = botDef.laserQuips;
+    bubble.textContent = quips[Math.floor(Math.random() * quips.length)];
+    bubble.style.display = 'block';
+    bubble.classList.add('laser-quip');
+    bubble.style.borderColor = botDef.laserColor || '';
+    if (quipTimer) clearTimeout(quipTimer);
+    quipTimer = setTimeout(() => hideBotQuip(), 3200);
+}
+
+function hideBotQuip() {
+    if (quipTimer) {
+        clearTimeout(quipTimer);
+        quipTimer = null;
+    }
+    const bubble = document.getElementById('black-chat-bubble');
+    if (bubble) {
+        bubble.style.display = 'none';
+        bubble.classList.remove('laser-quip');
+        bubble.style.borderColor = '';
+    }
+}
+
+function playLaserSound(botDef) {
+    if (!gameSettings.soundEnabled) return;
+    try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) audioCtx = new AudioCtor();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const t = audioCtx.currentTime;
+        const pitch = botDef.laserPitch || 1600;
+
+        const master = audioCtx.createGain();
+        master.gain.setValueAtTime(0.0001, t);
+        master.gain.exponentialRampToValueAtTime(0.24, t + 0.015);
+        master.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+        master.connect(audioCtx.destination);
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(2600, t);
+        filter.Q.value = 1.1;
+        filter.connect(master);
+
+        [0, 1].forEach((i) => {
+            const osc = audioCtx.createOscillator();
+            osc.type = i === 0 ? 'sawtooth' : 'square';
+            osc.frequency.setValueAtTime(pitch * (i === 0 ? 1 : 1.5), t);
+            osc.frequency.exponentialRampToValueAtTime(220 * (i === 0 ? 1 : 1.4), t + 0.3);
+            const oscGain = audioCtx.createGain();
+            oscGain.gain.value = i === 0 ? 0.7 : 0.25;
+            osc.connect(oscGain);
+            oscGain.connect(filter);
+            osc.start(t);
+            osc.stop(t + 0.36);
+        });
+    } catch (_) { }
+}
+
+// Reflect the default bot selection in the UI on load.
+applyBotUI();

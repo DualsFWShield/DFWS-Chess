@@ -57,13 +57,13 @@
             <!-- Left Panel: Opponent Info & Game Status (Mobile Top) -->
             <section class="panel opponent-panel">
                 <div class="player-card" id="top-player-card">
-                    <div class="avatar-container">
+                    <div class="avatar-container" id="top-avatar">
                         <i class="fas fa-user-secret"></i>
                     </div>
                     <div class="player-info">
                         <div class="name-row">
-                            <span class="player-name">Adversaire</span>
-                            <span class="player-rating">1200</span>
+                            <span class="player-name" id="top-player-name">Adversaire</span>
+                            <span class="player-rating" id="top-player-rating">1200</span>
                         </div>
                         <div class="captured-pieces" id="captured-top"></div>
                     </div>
@@ -164,6 +164,34 @@
                     </div>
                 </div>
 
+                <!-- AI Bot Selection (Human vs AI) -->
+                <div id="bot-section" class="menu-section">
+                    <h3>Adversaire</h3>
+                    <div class="bot-selector">
+                        <label class="bot-option">
+                            <input type="radio" name="ai-bot" value="stockfish" checked>
+                            <span class="bot-card">
+                                <span class="bot-avatar bot-avatar-stockfish"><i class="fas fa-robot"></i></span>
+                                <span class="bot-name">Stockfish</span>
+                            </span>
+                        </label>
+                        <label class="bot-option">
+                            <input type="radio" name="ai-bot" value="gotham">
+                            <span class="bot-card">
+                                <span class="bot-avatar"><img src="img/Gotham%20Chess.webp" alt="Gotham Chess"></span>
+                                <span class="bot-name">Gotham Chess</span>
+                            </span>
+                        </label>
+                        <label class="bot-option">
+                            <input type="radio" name="ai-bot" value="mittens">
+                            <span class="bot-card">
+                                <span class="bot-avatar"><img src="img/Mittens.webp" alt="Mittens"></span>
+                                <span class="bot-name">Mittens</span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
                 <div id="time-control-section" class="menu-section">
                     <h3>Cadence</h3>
                     <div class="time-selector">
@@ -258,6 +286,13 @@
                             <label for="ai-delay-toggle"></label>
                         </div>
                     </div>
+                    <div class="setting-row">
+                        <span>Toujours afficher l'image démoniaque</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="evil-always-toggle">
+                            <label for="evil-always-toggle"></label>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -286,6 +321,9 @@
         </div>
 
     </div>
+
+    <!-- Laser Effect Overlay (Evil Bots) -->
+    <div id="laser-overlay" class="laser-overlay" aria-hidden="true"></div>
 
     <!-- Scripts -->
     <script type="module" src="chess.js"></script>
