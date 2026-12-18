@@ -596,8 +596,8 @@ body {
 /* Mode Selector (Cards) */
 .mode-selector {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 10px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
 }
 
 .mode-option input {
@@ -1415,5 +1415,632 @@ body {
     .bot-avatar {
         width: 48px;
         height: 48px;
+    }
+}
+
+/* ===================================================================
+   ONLINE P2P MULTIPLAYER
+   =================================================================== */
+
+.mode-card {
+    position: relative;
+    padding: 14px 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-align: center;
+    line-height: 1.2;
+}
+
+.mode-card-online {
+    overflow: hidden;
+}
+
+.mode-card-online::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(74, 158, 255, 0.12), rgba(16, 185, 129, 0.08));
+    opacity: 0;
+    transition: opacity 0.2s;
+    pointer-events: none;
+}
+
+.mode-option input:checked + .mode-card-online::after {
+    opacity: 1;
+}
+
+.mode-option input:checked + .mode-card-online {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: #10b981;
+}
+
+.mode-option input:checked + .mode-card-online i {
+    color: #10b981;
+}
+
+.mode-badge {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    z-index: 1;
+    font-size: 0.55rem;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #06251c;
+    background: #34d399;
+    padding: 2px 5px;
+    border-radius: 999px;
+}
+
+.p2p-section {
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+    padding-top: 18px;
+}
+
+.p2p-beta {
+    display: inline-block;
+    margin-left: 6px;
+    vertical-align: middle;
+    font-size: 0.6rem;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    color: #06251c;
+    background: #34d399;
+}
+
+.p2p-field {
+    margin-bottom: 12px;
+}
+
+.p2p-field > label,
+.p2p-panel > label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.text-input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+    background: color-mix(in srgb, var(--bg-deep) 35%, transparent);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.9rem;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.text-input:focus,
+.p2p-code:focus {
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 3px rgba(74, 158, 255, 0.16);
+}
+
+.color-choice {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.color-choice input {
+    display: none;
+}
+
+.color-choice span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 9px 6px;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    white-space: nowrap;
+}
+
+.color-choice span:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    color: var(--text-primary);
+}
+
+.color-choice input:checked + span {
+    border-color: var(--accent-blue);
+    background: rgba(74, 158, 255, 0.13);
+    color: var(--text-primary);
+}
+
+.color-choice input[value="black"] + span i {
+    color: #9ca3af;
+}
+
+.p2p-lobby-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.p2p-action {
+    width: 100%;
+    margin: 0;
+    padding: 12px 10px;
+    font-size: 0.86rem;
+    font-family: inherit;
+    border-radius: 8px;
+}
+
+.p2p-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg-deep) 35%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+    animation: p2pPanelIn 0.22s ease-out;
+}
+
+@keyframes p2pPanelIn {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.p2p-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.p2p-step-num {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    font-weight: 800;
+    color: #06251c;
+    background: linear-gradient(135deg, var(--accent-gold), #cfaa60);
+}
+
+.p2p-step strong {
+    display: block;
+    font-size: 0.86rem;
+    color: var(--text-primary);
+}
+
+.p2p-step p {
+    margin: 2px 0 0;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.p2p-step code {
+    font-family: 'Roboto Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--accent-gold);
+}
+
+.copy-row {
+    display: flex;
+    gap: 8px;
+}
+
+.copy-row .text-input {
+    flex: 1;
+    min-width: 0;
+    font-family: 'Roboto Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    text-overflow: ellipsis;
+}
+
+.copy-btn {
+    flex-shrink: 0;
+    width: 42px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.copy-btn:hover {
+    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+
+.p2p-code {
+    width: 100%;
+    min-height: 58px;
+    max-height: 150px;
+    resize: vertical;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+    background: color-mix(in srgb, var(--bg-deep) 50%, transparent);
+    color: var(--text-secondary);
+    font-family: 'Roboto Mono', monospace;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    outline: none;
+    word-break: break-all;
+}
+
+.p2p-waiting {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 2px;
+    font-size: 0.82rem;
+    color: var(--accent-blue);
+}
+
+.spinner {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(74, 158, 255, 0.25);
+    border-top-color: var(--accent-blue);
+    animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.p2p-lobby-status {
+    min-height: 1.25em;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    line-height: 1.35;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.p2p-lobby-status.error {
+    color: var(--accent-danger);
+}
+
+.p2p-lobby-status.success {
+    color: #34d399;
+}
+
+.p2p-lobby-footer {
+    margin-top: 4px;
+    text-align: center;
+}
+
+.p2p-lobby-footer .btn-link {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+/* Online game status bar */
+.online-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--bg-panel);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.online-dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+}
+
+.online-status.disconnected .online-dot {
+    background: var(--accent-danger);
+    box-shadow: 0 0 8px rgba(255, 91, 91, 0.8);
+    animation: pulse 1s infinite;
+}
+
+#p2p-game-status-text {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.online-ping {
+    font-family: 'Roboto Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+}
+
+.online-leave-btn {
+    flex-shrink: 0;
+    padding: 3px 5px;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.online-leave-btn:hover {
+    color: var(--accent-danger);
+    background: rgba(255, 91, 91, 0.1);
+}
+
+/* In-game chat */
+.chat-card {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 190px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--bg-panel);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.chat-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-muted);
+    border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.chat-unread {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 10px;
+    background: var(--accent-blue);
+    color: #fff;
+    font-size: 0.65rem;
+    letter-spacing: 0;
+}
+
+.chat-messages {
+    flex: 1;
+    min-height: 44px;
+    max-height: 108px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px;
+}
+
+.chat-line {
+    align-self: flex-start;
+    max-width: 90%;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    line-height: 1.35;
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+
+.chat-line.mine {
+    align-self: flex-end;
+    background: rgba(74, 158, 255, 0.16);
+}
+
+.chat-line.system {
+    align-self: center;
+    max-width: 100%;
+    padding: 2px 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-style: italic;
+    text-align: center;
+}
+
+.chat-author {
+    display: block;
+    margin-bottom: 1px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.chat-form {
+    display: flex;
+    gap: 6px;
+    padding: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.chat-input {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+    background: color-mix(in srgb, var(--bg-deep) 35%, transparent);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.82rem;
+    outline: none;
+}
+
+.chat-input:focus {
+    border-color: var(--accent-blue);
+}
+
+.chat-send {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent-blue);
+    color: #fff;
+    cursor: pointer;
+    transition: filter 0.2s;
+}
+
+.chat-send:hover {
+    filter: brightness(1.12);
+}
+
+/* Generic online modal */
+.p2p-modal-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.p2p-modal-actions .btn {
+    flex: 1;
+    padding: 12px 12px;
+    font-size: 0.9rem;
+}
+
+.rematch-status {
+    min-height: 1.2em;
+    margin-bottom: 0 !important;
+    color: var(--accent-blue) !important;
+    font-size: 0.85rem !important;
+}
+
+/* Toasts */
+.toast-container {
+    position: fixed;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    z-index: 5000;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: min(92vw, 420px);
+    pointer-events: none;
+}
+
+.toast {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(20, 22, 28, 0.95);
+    color: #f1f1f1;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+    font-size: 0.85rem;
+    line-height: 1.35;
+    pointer-events: auto;
+    animation: toastIn 0.25s ease-out;
+}
+
+.toast.success {
+    border-color: rgba(52, 211, 153, 0.55);
+}
+
+.toast.error {
+    border-color: rgba(255, 91, 91, 0.65);
+}
+
+.toast.info {
+    border-color: rgba(74, 158, 255, 0.55);
+}
+
+.toast.leaving {
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.25s, transform 0.25s;
+}
+
+@keyframes toastIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.97);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* Mobile: keep the lobby and mode grid comfortable */
+@media (max-width: 520px) {
+    .mode-selector {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mode-card {
+        flex-direction: row;
+        justify-content: center;
+        padding: 11px 8px;
+        gap: 7px;
+    }
+
+    .mode-card i {
+        font-size: 1.1rem;
+    }
+
+    .game-controls-bar {
+        gap: 6px;
+    }
+
+    .ctrl-btn {
+        width: 40px;
+        height: 40px;
+        font-size: 1rem;
+    }
+}
+
+@media (max-width: 360px) {
+    .p2p-lobby-actions {
+        grid-template-columns: 1fr;
+    }
+
+    .color-choice {
+        grid-template-columns: 1fr;
     }
 }

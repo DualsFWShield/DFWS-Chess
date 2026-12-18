@@ -34,6 +34,8 @@ const goodStrategyEl = document.getElementById('review-good-strategy')?.querySel
 const accuracyWhiteEl = document.getElementById('accuracy-white');
 const accuracyBlackEl = document.getElementById('accuracy-black');
 const accuracyChartCanvas = document.getElementById('accuracy-chart');
+const classificationSummaryEl = document.getElementById('classification-summary');
+const evalChartCanvas = document.getElementById('eval-chart');
 const pgnInputArea = document.getElementById('pgn-input-area');
 const loadPgnButton = document.getElementById('load-pgn-button');
 
@@ -65,7 +67,23 @@ let analysisComplete = false; // Flag to track if all analysis passes are done
 
 // Accuracy Chart
 let accuracyChart = null;
+let evalChart = null;
 let accuracyData = { white: [], black: [], labels: [] }; // Store calculated accuracy data
+let classificationFilter = null; // { classification, color }
+
+const CLASSIFICATION_META = {
+    'Brillant': '#26c2a3',
+    'Très bon': '#5db4e6',
+    'Meilleur': '#7fa650',
+    'Excellent': '#7fa650',
+    'Bon': '#95b776',
+    'Théorique': '#c9a227',
+    'Imprécision': '#e6b33d',
+    'Manqué': '#f0803c',
+    'Erreur': '#e06c3c',
+    'Gaffe': '#d64541'
+};
+const CLASSIFICATION_ORDER = ['Brillant', 'Très bon', 'Meilleur', 'Excellent', 'Bon', 'Théorique', 'Imprécision', 'Manqué', 'Erreur', 'Gaffe'];
 
 // Configurable Analysis Depths & Thresholds
 const DEPTH_PASS_1 = 12;
@@ -1304,6 +1322,139 @@ function updateAccuracyChartAndStats() {
     accuracyChart.data.datasets[0].data = whiteData;
     accuracyChart.data.datasets[1].data = blackData;
     accuracyChart.update();
+
+    updateClassificationSummary();
+    updateEvalChart();
+}
+
+function evalToWhitePawns(evalVal) {
+    if (typeof evalVal === 'string' && evalVal.startsWith('M')) {
+        const mateIn = Math.abs(parseInt(evalVal.substring(1), 10)) || 1;
+        const sign = evalVal.startsWith('M-') ? -1 : 1;
+        return sign * Math.max(4, 9 - Math.min(8, mateIn) * 0.5);
+    }
+    if (typeof evalVal === 'number' && isFinite(evalVal)) {
+        return Math.max(-8, Math.min(8, evalVal));
+    }
+    return null;
+}
+
+function updateEvalChart() {
+    if (!evalChart) return;
+    const labels = [];
+    const points = [];
+    for (let i = 0; i < moveAnalysisData.length; i++) {
+        const analysis = moveAnalysisData[i];
+        const ply = i; // position after ply `i`
+        const label = i === 0 ? 'Début' : `${Math.ceil(i / 2)}${i % 2 === 1 ? '.' : '...'}`;
+        labels.push(label);
+        points.push(evalToWhitePawns(analysis?.eval_before));
+    }
+    evalChart.data.labels = labels;
+    evalChart.data.datasets[0].data = points;
+    evalChart.update();
+}
+
+function updateClassificationSummary() {
+    if (!classificationSummaryEl) return;
+    const counts = { w: {}, b: {} };
+    let labeled = 0;
+    for (let i = 0; i < fullGameHistory.length; i++) {
+        const cls = moveAnalysisData[i + 1]?.classification;
+        const color = fullGameHistory[i].color;
+        if (!cls) continue;
+        labeled++;
+        counts[color][cls] = (counts[color][cls] || 0) + 1;
+    }
+    if (labeled === 0) {
+        classificationSummaryEl.innerHTML = '<div class="classification-empty">Récapitulatif des coups après analyse…</div>';
+        return;
+    }
+    const renderGroup = (color, title) => {
+        const entries = CLASSIFICATION_ORDER.filter(c => counts[color][c] > 0);
+        if (!entries.length) return '';
+        const chips = entries.map(cls => {
+            const active = classificationFilter && classificationFilter.classification === cls && classificationFilter.color === color;
+            return `<button type="button" class="classification-chip${active ? ' active' : ''}" data-cls="${cls}" data-color="${color}" title="Aller au prochain « ${cls} » des ${title.toLowerCase()}" style="${active ? 'border-color:' + CLASSIFICATION_META[cls] : ''}">
+                <span class="dot" style="background:${CLASSIFICATION_META[cls] || '#888'}"></span>${cls} <strong>${counts[color][cls]}</strong>
+            </button>`;
+        }).join('');
+        return `<div class="classification-group"><span class="classification-group-title">${title}</span>${chips}</div>`;
+    };
+    classificationSummaryEl.innerHTML = renderGroup('w', 'Blancs') + renderGroup('b', 'Noirs');
+    classificationSummaryEl.querySelectorAll('.classification-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const cls = btn.dataset.cls;
+            const color = btn.dataset.color;
+            const matches = [];
+            for (let i = 0; i < fullGameHistory.length; i++) {
+                if (fullGameHistory[i].color === color && moveAnalysisData[i + 1]?.classification === cls) matches.push(i);
+            }
+            if (!matches.length) return;
+            const next = matches.find(idx => idx > currentMoveIndex);
+            classificationFilter = { classification: cls, color };
+            goToMove(next !== undefined ? next : matches[0]);
+        });
+    });
+}
+
+function initEvalChart() {
+    if (!evalChartCanvas) return;
+    if (evalChart) {
+        evalChart.destroy();
+        evalChart = null;
+    }
+    const ctx = evalChartCanvas.getContext('2d');
+    evalChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [{
+                label: 'Évaluation (Blancs)',
+                data: [],
+                borderColor: '#4a9eff',
+                backgroundColor: 'rgba(74,158,255,0.18)',
+                borderWidth: 2,
+                fill: 'origin',
+                tension: 0.25,
+                pointRadius: 0,
+                pointHoverRadius: 3,
+                spanGaps: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        label: (context) => {
+                            const v = context.parsed.y;
+                            if (v === null || isNaN(v)) return '';
+                            return Math.abs(v) >= 8 ? 'Mat forcé' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    min: -8,
+                    max: 8,
+                    ticks: {
+                        color: '#aaa',
+                        stepSize: 4,
+                        callback: (v) => (v > 0 ? `+${v}` : `${v}`)
+                    },
+                    grid: { color: 'rgba(180,180,180,0.13)', drawBorder: false }
+                },
+                x: { display: false, grid: { display: false } },
+                x2: { display: false }
+            },
+            interaction: { mode: 'index', intersect: false }
+        }
+    });
 }
 
 // --- Initialisation du graphique de précision (look chess.com) ---
@@ -1445,6 +1596,7 @@ function initAccuracyChart() {
             }
         }
     });
+    initEvalChart();
     // Premier affichage (vide)
     updateAccuracyChartAndStats();
 }

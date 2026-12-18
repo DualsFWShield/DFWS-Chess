@@ -44,6 +44,8 @@
             <nav class="header-nav">
                 <a href="learn.html" class="nav-link" title="Apprendre"><i class="fas fa-graduation-cap"></i> <span
                         class="nav-text">Apprendre</span></a>
+                <a href="puzzles.html" class="nav-link" title="Puzzles"><i class="fas fa-puzzle-piece"></i> <span
+                        class="nav-text">Puzzles</span></a>
                 <button id="theme-toggle" class="nav-btn" title="Thème"><i class="fas fa-moon"></i></button>
                 <button id="settings-toggle" class="nav-btn" title="Paramètres"><i class="fas fa-cog"></i></button>
                 <button type="button" id="btn-dfwchess-appearance" class="nav-btn" title="Apparence &amp; Thème DFWS" aria-label="Apparence &amp; Thème DFWS">🎨</button>
@@ -68,6 +70,12 @@
                         <div class="captured-pieces" id="captured-top"></div>
                     </div>
                     <div class="timer" id="top-timer">10:00</div>
+                </div>
+                <div id="p2p-game-status" class="online-status hidden" role="status" aria-live="polite">
+                    <span class="online-dot"></span>
+                    <span id="p2p-game-status-text">Partie en ligne · P2P</span>
+                    <span id="p2p-ping" class="online-ping"></span>
+                    <button type="button" id="p2p-leave-btn" class="online-leave-btn" title="Quitter la partie" aria-label="Quitter la partie"><i class="fas fa-right-from-bracket"></i></button>
                 </div>
                 <!-- Chat Bubble for AI -->
                 <div id="black-chat-bubble" class="chat-bubble left" style="display: none;"></div>
@@ -104,8 +112,8 @@
                     </div>
                     <div class="player-info">
                         <div class="name-row">
-                            <span class="player-name">Vous</span>
-                            <span class="player-rating">1200</span>
+                            <span class="player-name" id="bottom-player-name">Vous</span>
+                            <span class="player-rating" id="bottom-player-rating">1200</span>
                         </div>
                         <div class="captured-pieces" id="captured-bottom"></div>
                     </div>
@@ -115,12 +123,23 @@
                 <div id="white-chat-bubble" class="chat-bubble right" style="display: none;"></div>
 
                 <div class="game-controls-bar">
+                    <button id="flip-button" class="ctrl-btn" title="Tourner l’échiquier"><i class="fas fa-rotate"></i></button>
                     <button id="undo-button" class="ctrl-btn" title="Annuler"><i class="fas fa-undo"></i></button>
+                    <button id="draw-button" class="ctrl-btn hidden" title="Proposer la nulle"><i class="fas fa-handshake"></i></button>
                     <button id="resign-button" class="ctrl-btn" title="Abandonner"><i class="fas fa-flag"></i></button>
                     <button id="analyze-button" class="ctrl-btn" title="Analyser" disabled><i
                             class="fas fa-search"></i></button>
                     <button id="export-button" class="ctrl-btn" title="Exporter PGN" disabled><i
                             class="fas fa-download"></i></button>
+                </div>
+
+                <div id="p2p-chat-card" class="chat-card hidden">
+                    <h3><i class="fas fa-comments"></i> Discussion <span id="p2p-chat-unread" class="chat-unread hidden">0</span></h3>
+                    <div id="p2p-chat-messages" class="chat-messages" aria-live="polite"></div>
+                    <form id="p2p-chat-form" class="chat-form" autocomplete="off">
+                        <input id="p2p-chat-input" class="chat-input" type="text" maxlength="400" placeholder="Écrire un message…" aria-label="Message">
+                        <button type="submit" class="chat-send" title="Envoyer" aria-label="Envoyer"><i class="fas fa-paper-plane"></i></button>
+                    </form>
                 </div>
 
                 <div class="move-history-card">
@@ -161,6 +180,14 @@
                                 <span>IA vs IA</span>
                             </span>
                         </label>
+                        <label class="mode-option">
+                            <input type="radio" name="game-mode" value="p2p">
+                            <span class="mode-card mode-card-online">
+                                <span class="mode-badge">P2P</span>
+                                <i class="fas fa-globe"></i>
+                                <span>En ligne</span>
+                            </span>
+                        </label>
                     </div>
                 </div>
 
@@ -194,28 +221,104 @@
 
                 <div id="time-control-section" class="menu-section">
                     <h3>Cadence</h3>
-                    <div class="time-selector">
-                        <button class="time-btn" data-time="bullet">
-                            <i class="fas fa-bolt"></i> 1 min
-                        </button>
-                        <button class="time-btn" data-time="blitz">
-                            <i class="fas fa-fire"></i> 3 min
-                        </button>
-                        <button class="time-btn active" data-time="standard">
-                            <i class="fas fa-stopwatch"></i> 10 min
-                        </button>
-                        <button class="time-btn" data-time="unlimited">
-                            <i class="fas fa-infinity"></i> Illimité
-                        </button>
-                        <button class="time-btn" data-time="custom">
-                            <i class="fas fa-cog"></i> Personnalisé
-                        </button>
+                    <div class="time-selector" role="group" aria-label="Cadence">
+                        <button class="time-btn" data-time="bullet" title="Bullet · 1 min"><i class="fas fa-bolt"></i> 1+0</button>
+                        <button class="time-btn" data-time="1+1" title="Bullet · 1 min + 1 s">1+1</button>
+                        <button class="time-btn" data-time="2+1" title="Bullet · 2 min + 1 s">2+1</button>
+                        <button class="time-btn" data-time="blitz" title="Blitz · 3 min"><i class="fas fa-fire"></i> 3+0</button>
+                        <button class="time-btn" data-time="3+2" title="Blitz · 3 min + 2 s">3+2</button>
+                        <button class="time-btn" data-time="5+3" title="Blitz · 5 min + 3 s">5+3</button>
+                        <button class="time-btn active" data-time="standard" title="Rapide · 10 min"><i class="fas fa-stopwatch"></i> 10+0</button>
+                        <button class="time-btn" data-time="10+5" title="Rapide · 10 min + 5 s">10+5</button>
+                        <button class="time-btn" data-time="15+10" title="Rapide · 15 min + 10 s">15+10</button>
+                        <button class="time-btn" data-time="unlimited" title="Sans limite de temps"><i class="fas fa-infinity"></i> Illimité</button>
+                        <button class="time-btn" data-time="custom" title="Cadence personnalisée"><i class="fas fa-cog"></i> Perso</button>
                     </div>
                     <!-- Custom Time Inputs (Hidden by default) -->
                     <div id="custom-time-inputs" class="custom-inputs hidden" style="margin-top: 10px; display: none;">
                         <input type="number" id="custom-min" placeholder="Min" min="0" value="10" class="input-small">
                         <input type="number" id="custom-inc" placeholder="Inc (s)" min="0" value="0"
                             class="input-small">
+                    </div>
+                </div>
+
+                <!-- Online P2P Lobby -->
+                <div id="p2p-section" class="menu-section p2p-section" style="display: none;">
+                    <h3>Multijoueur en ligne <span class="p2p-beta">P2P</span></h3>
+                    <div class="p2p-field">
+                        <label for="p2p-name-input">Votre pseudo</label>
+                        <input id="p2p-name-input" class="text-input" type="text" maxlength="24" autocomplete="nickname" placeholder="Joueur">
+                    </div>
+
+                    <div id="p2p-color-field" class="p2p-field">
+                        <label>Couleur de l’hôte</label>
+                        <div class="color-choice" role="radiogroup" aria-label="Couleur de l’hôte">
+                            <label><input type="radio" name="p2p-color" value="random" checked><span>Aléatoire</span></label>
+                            <label><input type="radio" name="p2p-color" value="white"><span><i class="fas fa-chess-king"></i> Blancs</span></label>
+                            <label><input type="radio" name="p2p-color" value="black"><span><i class="fas fa-chess-king"></i> Noirs</span></label>
+                        </div>
+                    </div>
+
+                    <div id="p2p-lobby-actions" class="p2p-lobby-actions">
+                        <button type="button" id="p2p-create-btn" class="btn primary-btn p2p-action">
+                            <i class="fas fa-link"></i> Créer une invitation
+                        </button>
+                        <button type="button" id="p2p-join-btn" class="btn secondary-btn p2p-action">
+                            <i class="fas fa-right-to-bracket"></i> Rejoindre
+                        </button>
+                    </div>
+
+                    <div id="p2p-join-panel" class="p2p-panel hidden">
+                        <label for="p2p-offer-input">Collez le lien ou le code d’invitation</label>
+                        <textarea id="p2p-offer-input" class="p2p-code" rows="2" placeholder="https://…/#p2p=dfwc1…" spellcheck="false"></textarea>
+                        <button type="button" id="p2p-join-submit" class="btn secondary-btn p2p-action">
+                            <i class="fas fa-arrow-right"></i> Générer ma réponse
+                        </button>
+                    </div>
+
+                    <div id="p2p-host-panel" class="p2p-panel hidden">
+                        <div class="p2p-step">
+                            <span class="p2p-step-num">1</span>
+                            <div>
+                                <strong>Partagez ce lien</strong>
+                                <p>Votre adversaire l’ouvre, puis vous renvoie le code de réponse.</p>
+                            </div>
+                        </div>
+                        <div class="copy-row">
+                            <input id="p2p-link-output" class="text-input p2p-code-single" type="text" readonly aria-label="Lien d’invitation">
+                            <button type="button" class="copy-btn" data-copy-target="p2p-link-output" title="Copier le lien" aria-label="Copier le lien"><i class="far fa-copy"></i></button>
+                        </div>
+                        <div class="p2p-step">
+                            <span class="p2p-step-num">2</span>
+                            <div>
+                                <strong>Collez la réponse</strong>
+                                <p>Elle ressemble à <code>dfwc1…</code>.</p>
+                            </div>
+                        </div>
+                        <textarea id="p2p-answer-input" class="p2p-code" rows="2" placeholder="Collez ici la réponse de votre adversaire" spellcheck="false"></textarea>
+                        <button type="button" id="p2p-connect-btn" class="btn primary-btn p2p-action">
+                            <i class="fas fa-plug"></i> Connecter
+                        </button>
+                    </div>
+
+                    <div id="p2p-guest-panel" class="p2p-panel hidden">
+                        <div class="p2p-step">
+                            <span class="p2p-step-num">2</span>
+                            <div>
+                                <strong>Renvoyez cette réponse à l’hôte</strong>
+                                <p>Dès qu’il l’a collée, la partie démarre automatiquement.</p>
+                            </div>
+                        </div>
+                        <textarea id="p2p-answer-output" class="p2p-code" rows="3" readonly spellcheck="false" aria-label="Code de réponse"></textarea>
+                        <button type="button" class="btn primary-btn p2p-action" data-copy-target="p2p-answer-output">
+                            <i class="far fa-copy"></i> Copier la réponse
+                        </button>
+                        <div class="p2p-waiting"><span class="spinner"></span> En attente de l’hôte…</div>
+                    </div>
+
+                    <div id="p2p-lobby-status" class="p2p-lobby-status" role="status" aria-live="polite"></div>
+                    <div class="p2p-lobby-footer">
+                        <button type="button" id="p2p-cancel-btn" class="btn-link hidden">Annuler et revenir</button>
                     </div>
                 </div>
 
@@ -312,6 +415,7 @@
             <div class="modal-card glass-panel text-center">
                 <h2 id="end-title">Victoire !</h2>
                 <p id="end-reason">Par échec et mat</p>
+                <p id="rematch-status" class="rematch-status hidden"></p>
                 <div class="btn-group">
                     <button id="modal-play-again" class="btn primary-btn">Rejouer</button>
                     <button id="modal-analyze" class="btn secondary-btn">Analyser</button>
@@ -321,6 +425,21 @@
         </div>
 
     </div>
+
+    <!-- Generic online confirmation modal (draw offers, rematch, leave) -->
+    <div id="p2p-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="p2p-modal-title">
+        <div class="modal-card compact glass-panel">
+            <h3 id="p2p-modal-title">Confirmer</h3>
+            <p id="p2p-modal-text"></p>
+            <div class="p2p-modal-actions">
+                <button type="button" id="p2p-modal-accept" class="btn primary-btn">Confirmer</button>
+                <button type="button" id="p2p-modal-decline" class="btn secondary-btn">Annuler</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toasts -->
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
     <!-- Laser Effect Overlay (Evil Bots) -->
     <div id="laser-overlay" class="laser-overlay" aria-hidden="true"></div>

@@ -1,3 +1,20 @@
+import { P2PConnection } from './p2p.js';
+import {
+    OnlineClock,
+    P2P_PROTOCOL_VERSION,
+    buildInviteLink,
+    colorName,
+    extractInviteToken,
+    formatClock,
+    isValidMoveMessage,
+    isValidStartMessage,
+    normalizeLobbyConfig,
+    otherColor,
+    sanitizeChat,
+    sanitizeClockConfig,
+    sanitizeName
+} from './p2p-core.js';
+
 // --- Game State & Configuration ---
 let game = null;
 let boardConfig = {
@@ -9,7 +26,7 @@ let boardConfig = {
 };
 
 let gameSettings = {
-    mode: 'ai', // 'ai', 'human', 'ai-vs-ai'
+    mode: 'ai', // 'ai', 'human', 'ai-vs-ai', 'p2p'
     bot: 'stockfish', // 'stockfish', 'gotham', 'mittens'
     timeControl: 'standard', // bullet, blitz, standard, unlimited, custom
     difficulty: 4, // 1-10
@@ -17,6 +34,7 @@ let gameSettings = {
     aiDifficultyBlack: 5,
     customTime: { minutes: 10, increment: 0 },
     aiColor: 'black', // for ai mode
+    p2pColor: 'random', // host colour in online mode: random | white | black
     soundEnabled: true,
     autoFlip: true,
     aiDelay: true,
@@ -48,7 +66,9 @@ const elements = {
     },
     moveList: document.getElementById('move-list'),
     controls: {
+        flip: document.getElementById('flip-button'),
         undo: document.getElementById('undo-button'),
+        draw: document.getElementById('draw-button'),
         resign: document.getElementById('resign-button'),
         analyze: document.getElementById('analyze-button'),
         export: document.getElementById('export-button'),
@@ -80,12 +100,19 @@ const elements = {
     }
 };
 
-// --- Time Constants (seconds) ---
+// --- Time Controls (minutes + increment in seconds) ---
+// Keys must mirror TIME_PRESETS in p2p-core.js for online games.
 const TIME_CONTROLS = {
-    bullet: 60,
-    blitz: 180,
-    standard: 600,
-    unlimited: Infinity
+    bullet: { minutes: 1, increment: 0 },
+    '1+1': { minutes: 1, increment: 1 },
+    '2+1': { minutes: 2, increment: 1 },
+    blitz: { minutes: 3, increment: 0 },
+    '3+2': { minutes: 3, increment: 2 },
+    '5+3': { minutes: 5, increment: 3 },
+    standard: { minutes: 10, increment: 0 },
+    '10+5': { minutes: 10, increment: 5 },
+    '15+10': { minutes: 15, increment: 10 },
+    unlimited: { minutes: Infinity, increment: 0 }
 };
 
 let gameState = {
@@ -93,14 +120,57 @@ let gameState = {
     blackTime: 600,
     increment: 0,
     timerInterval: null,
+    offlineLastTick: 0,
+    tenWarned: new Set(),
     history: [], // {fen, move}
     selectedSquare: null,
     lastMove: null,
     isGameOver: false,
+    resultDeclared: false,
     stockfish: null,
     isEngineReady: false,
     isEngineThinking: false,
     generation: 0
+};
+
+// --- Online P2P session state ------------------------------------------------
+// `connection` is the WebRTC transport; `active` means a round has started.
+// Keeping the two separate lets the lobby connect first and only then start
+// the clocks, which gives both players the exact same starting state.
+const p2p = {
+    connection: null,
+    role: null, // 'host' | 'guest'
+    inRoom: false,
+    active: false,
+    connected: false,
+    gameId: null,
+    localColor: 'w',
+    remoteColor: 'b',
+    localName: 'Joueur',
+    remoteName: 'Adversaire',
+    whiteName: 'Blancs',
+    blackName: 'Noirs',
+    config: null,
+    clock: null,
+    tickHandle: null,
+    flagTimer: null,
+    drawLocal: false,
+    drawRemote: false,
+    rematchLocal: false,
+    rematchRemote: false,
+    modalHandlers: null,
+    lobbyStep: 'idle',
+    lobbyBusy: false,
+    chosenHostColor: null,
+    pendingConfig: null,
+    lastResult: null,
+    opponentLeft: false,
+    startIssued: false,
+    helloName: '',
+    hostName: '',
+    guestName: '',
+    hostColor: null,
+    disconnectNotified: false
 };
 
 // --- Initialization ---
@@ -109,10 +179,14 @@ document.addEventListener('DOMContentLoaded', () => {
     initUI();
     initEngine();
     initEvaluator();
+    initP2PUI();
 
     // Check saved theme
     const savedTheme = localStorage.getItem('theme');
     if (savedTheme === 'light') document.body.classList.add('light-theme');
+
+    // An invite link opens the online lobby and prepares the answer code.
+    handleP2PInviteLinkOnLoad();
 });
 
 function initChess() {
@@ -131,50 +205,120 @@ function initUI() {
     setupBoardInteractions();
 
     // Game Controls
+    elements.controls.flip?.addEventListener('click', flipBoard);
     elements.controls.undo.addEventListener('click', undoMove);
+    elements.controls.draw?.addEventListener('click', offerDraw);
     elements.controls.resign.addEventListener('click', resignGame);
     elements.controls.theme.addEventListener('click', toggleTheme);
     elements.controls.settings.addEventListener('click', () => toggleModal('settings', true));
+
+    // Settings (sound, AI delay, pieces)
+    initSettingsControls();
 
     // Evil avatar setting
     initEvilAlwaysSetting();
 
     // Analysis & Export
     elements.controls.analyze.addEventListener('click', saveAndAnalyze);
-    if (elements.controls.export) elements.controls.export.addEventListener('click', () => {
-        // Simple export alert
-        alert("PGN Copied to console/clipboard:\n" + game.pgn());
-        console.log(game.pgn());
-        navigator.clipboard.writeText(game.pgn());
-    });
+    elements.controls.export?.addEventListener('click', exportPGN);
 
     // Close Modals
     document.querySelectorAll('.close-modal, .modal-overlay').forEach(el => {
         el.addEventListener('click', (e) => {
             if (e.target === el || e.target.closest('.close-modal')) {
                 const modal = e.target.closest('.modal-overlay');
-                if (modal) modal.classList.add('hidden');
+                if (!modal) return;
+                if (modal.id === 'p2p-modal') closeP2PModal(true);
+                else modal.classList.add('hidden');
             }
         });
     });
 
     // Game End Modal Actions
-    document.getElementById('modal-play-again').addEventListener('click', () => {
-        elements.screens.end.classList.add('hidden');
-        startGame();
-    });
-    document.getElementById('modal-menu').addEventListener('click', () => {
-        elements.screens.end.classList.add('hidden');
-        elements.screens.menu.style.display = 'flex';
-    });
+    document.getElementById('modal-play-again').addEventListener('click', handlePlayAgain);
+    document.getElementById('quick-rematch')?.addEventListener('click', handlePlayAgain);
+    document.getElementById('modal-menu').addEventListener('click', returnToMenu);
     document.getElementById('modal-analyze').addEventListener('click', saveAndAnalyze);
+}
+
+function initSettingsControls() {
+    const soundToggle = document.getElementById('sound-toggle');
+    const flipToggle = document.getElementById('flip-board-toggle');
+    const aiDelayToggle = document.getElementById('ai-delay-toggle');
+    const pieceStyleSelect = document.getElementById('piece-style-select');
+
+    try {
+        const savedSound = localStorage.getItem('dfwchess_sound');
+        if (savedSound !== null) gameSettings.soundEnabled = savedSound !== '0';
+        const savedDelay = localStorage.getItem('dfwchess_ai_delay');
+        if (savedDelay !== null) gameSettings.aiDelay = savedDelay !== '0';
+        const savedAutoFlip = localStorage.getItem('dfwchess_auto_flip');
+        if (savedAutoFlip !== null) gameSettings.autoFlip = savedAutoFlip !== '0';
+        const savedStyle = localStorage.getItem('dfwchess_piece_style');
+        if (savedStyle === 'png' || savedStyle === 'ascii') boardConfig.style = savedStyle;
+        const savedTime = localStorage.getItem('dfwchess_time_control');
+        if (savedTime) selectTimeControl(savedTime, { persist: false });
+        const savedMin = localStorage.getItem('dfwchess_custom_min');
+        const savedInc = localStorage.getItem('dfwchess_custom_inc');
+        if (savedMin !== null && elements.menu.inputs.customMin) {
+            const m = parseInt(savedMin, 10);
+            if (Number.isFinite(m)) {
+                gameSettings.customTime.minutes = Math.min(180, Math.max(0, m));
+                elements.menu.inputs.customMin.value = gameSettings.customTime.minutes;
+            }
+        }
+        if (savedInc !== null && elements.menu.inputs.customInc) {
+            const s = parseInt(savedInc, 10);
+            if (Number.isFinite(s)) {
+                gameSettings.customTime.increment = Math.min(60, Math.max(0, s));
+                elements.menu.inputs.customInc.value = gameSettings.customTime.increment;
+            }
+        }
+    } catch (_) { /* storage may be unavailable */ }
+
+    if (soundToggle) {
+        soundToggle.checked = gameSettings.soundEnabled;
+        soundToggle.addEventListener('change', () => {
+            gameSettings.soundEnabled = soundToggle.checked;
+            try { localStorage.setItem('dfwchess_sound', soundToggle.checked ? '1' : '0'); } catch (_) { }
+        });
+    }
+    if (flipToggle) {
+        flipToggle.checked = gameSettings.autoFlip;
+        flipToggle.addEventListener('change', () => {
+            gameSettings.autoFlip = flipToggle.checked;
+            try { localStorage.setItem('dfwchess_auto_flip', flipToggle.checked ? '1' : '0'); } catch (_) { }
+        });
+    }
+    if (aiDelayToggle) {
+        aiDelayToggle.checked = gameSettings.aiDelay;
+        aiDelayToggle.addEventListener('change', () => {
+            gameSettings.aiDelay = aiDelayToggle.checked;
+            try { localStorage.setItem('dfwchess_ai_delay', aiDelayToggle.checked ? '1' : '0'); } catch (_) { }
+        });
+    }
+    if (pieceStyleSelect) {
+        pieceStyleSelect.value = boardConfig.style;
+        pieceStyleSelect.addEventListener('change', () => {
+            boardConfig.style = pieceStyleSelect.value === 'ascii' ? 'ascii' : 'png';
+            try { localStorage.setItem('dfwchess_piece_style', boardConfig.style); } catch (_) { }
+            if (game) {
+                renderBoard();
+                updateUI();
+            }
+        });
+    }
 }
 
 function setupMenuListeners() {
     // Mode Selection
     elements.menu.inputs.mode.forEach(input => {
         input.addEventListener('change', (e) => {
+            const previousMode = gameSettings.mode;
             gameSettings.mode = e.target.value;
+            if (previousMode === 'p2p' && gameSettings.mode !== 'p2p' && !p2p.active) {
+                resetP2PLobby({ closeConnection: true });
+            }
             updateMenuVisibility();
         });
     });
@@ -189,19 +333,10 @@ function setupMenuListeners() {
 
     // Time Selection
     elements.menu.inputs.time.forEach(btn => {
-        btn.addEventListener('click', () => {
-            elements.menu.inputs.time.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            gameSettings.timeControl = btn.dataset.time;
-
-            // Show/Hide Custom Inputs
-            if (gameSettings.timeControl === 'custom') {
-                elements.menu.inputs.customInputs.style.display = 'flex';
-            } else {
-                elements.menu.inputs.customInputs.style.display = 'none';
-            }
-        });
+        btn.addEventListener('click', () => selectTimeControl(btn.dataset.time));
     });
+    elements.menu.inputs.customMin?.addEventListener('change', () => readCustomTimeInputs());
+    elements.menu.inputs.customInc?.addEventListener('change', () => readCustomTimeInputs());
 
     // Difficulty Sliders
     const diffNames = ["Débutant (Novice)", "Débutant (Apprenti)", "Débutant", "Intermédiaire (Bas)", "Intermédiaire", "Intermédiaire (Haut)", "Avancé", "Expert", "Maître", "Grand Maître"];
@@ -231,21 +366,44 @@ function setupMenuListeners() {
     // Start Button
     elements.menu.startGame.addEventListener('click', () => {
         // Read Custom Time if selected
-        if (gameSettings.timeControl === 'custom') {
-            gameSettings.customTime.minutes = parseInt(elements.menu.inputs.customMin.value) || 10;
-            gameSettings.customTime.increment = parseInt(elements.menu.inputs.customInc.value) || 0;
-        }
+        readCustomTimeInputs();
+        if (gameSettings.mode !== 'p2p') leaveP2PSession({ silent: true });
         elements.screens.menu.style.display = 'none';
         startGame();
     });
+}
+
+function selectTimeControl(timeControl, { persist = true } = {}) {
+    const key = timeControl === 'custom' || Object.hasOwn(TIME_CONTROLS, timeControl) ? timeControl : 'standard';
+    gameSettings.timeControl = key;
+    elements.menu.inputs.time.forEach(b => b.classList.toggle('active', b.dataset.time === key));
+    if (elements.menu.inputs.customInputs) {
+        elements.menu.inputs.customInputs.style.display = key === 'custom' ? 'flex' : 'none';
+    }
+    if (persist) {
+        try { localStorage.setItem('dfwchess_time_control', key); } catch (_) { }
+    }
+}
+
+function readCustomTimeInputs() {
+    if (gameSettings.timeControl === 'custom') {
+        const minutes = parseInt(elements.menu.inputs.customMin.value, 10);
+        const increment = parseInt(elements.menu.inputs.customInc.value, 10);
+        gameSettings.customTime.minutes = Number.isFinite(minutes) ? Math.min(180, Math.max(0, minutes)) : 10;
+        gameSettings.customTime.increment = Number.isFinite(increment) ? Math.min(60, Math.max(0, increment)) : 0;
+        try {
+            localStorage.setItem('dfwchess_custom_min', String(gameSettings.customTime.minutes));
+            localStorage.setItem('dfwchess_custom_inc', String(gameSettings.customTime.increment));
+        } catch (_) { }
+    }
 }
 
 function updateMenuVisibility() {
     const mode = gameSettings.mode;
     const diffSection = elements.menu.sections.difficulty;
     const aiSection = elements.menu.sections.aiVsAi;
-
     const botSection = elements.menu.sections.bot;
+    const p2pSection = document.getElementById('p2p-section');
 
     if (mode === 'human') {
         diffSection.style.display = 'none';
@@ -255,11 +413,20 @@ function updateMenuVisibility() {
         diffSection.style.display = 'none';
         aiSection.style.display = 'block';
         if (botSection) botSection.style.display = 'none';
+    } else if (mode === 'p2p') {
+        diffSection.style.display = 'none';
+        aiSection.style.display = 'none';
+        if (botSection) botSection.style.display = 'none';
     } else { // 'ai'
         diffSection.style.display = 'block';
         aiSection.style.display = 'none';
         if (botSection) botSection.style.display = 'block';
     }
+
+    if (p2pSection) p2pSection.style.display = mode === 'p2p' ? 'block' : 'none';
+    // Online rooms have their own create/join actions; the classic Play button
+    // would start an unconnected local game, so hide it in this mode.
+    elements.menu.startGame.style.display = mode === 'p2p' ? 'none' : 'flex';
 }
 
 function initEngine() {
@@ -302,98 +469,174 @@ function initEngine() {
 }
 
 function startGame() {
+    const online = isP2PGameActive();
+
+    if (gameState.timerInterval) {
+        clearInterval(gameState.timerInterval);
+        gameState.timerInterval = null;
+    }
+    stopOnlineTicker();
+
     game.reset();
     gameState.isGameOver = false;
+    gameState.resultDeclared = false;
     gameState.history = [];
     gameState.lastMove = null;
     gameState.selectedSquare = null;
     gameState.increment = 0;
+    gameState.tenWarned = new Set();
+    gameState.offlineLastTick = Date.now();
     gameState.generation++;
+    gameState.isEngineThinking = false;
+    gameState.engineFen = null;
     cancelBlunderCheck();
     cancelLaserEffect();
-    applyBotUI();
 
-    // Time Setup
-    if (gameSettings.timeControl === 'custom') {
-        const secs = gameSettings.customTime.minutes * 60;
-        gameState.whiteTime = secs;
-        gameState.blackTime = secs;
-        gameState.increment = gameSettings.customTime.increment;
+    if (online) {
+        // Online clocks are created from the exact configuration both peers
+        // received in the `start` message.
+        p2p.clock = OnlineClock.fromConfig(p2p.config, Date.now());
+        gameState.whiteTime = p2p.config.initialMs === -1 ? Infinity : p2p.config.initialMs / 1000;
+        gameState.blackTime = gameState.whiteTime;
+        gameState.increment = p2p.config.incrementMs / 1000;
+        boardConfig.orientation = p2p.localColor === 'w' ? 'white' : 'black';
+        hideBotQuip();
     } else {
-        const timeVal = TIME_CONTROLS[gameSettings.timeControl];
-        gameState.whiteTime = timeVal;
-        gameState.blackTime = timeVal;
+        // Time Setup (offline modes)
+        if (gameSettings.timeControl === 'custom') {
+            const mins = gameSettings.customTime.minutes;
+            const secs = mins > 0 ? mins * 60 : Infinity;
+            gameState.whiteTime = secs;
+            gameState.blackTime = secs;
+            gameState.increment = mins > 0 ? gameSettings.customTime.increment : 0;
+        } else {
+            const preset = TIME_CONTROLS[gameSettings.timeControl] || TIME_CONTROLS.standard;
+            const secs = preset.minutes === Infinity ? Infinity : preset.minutes * 60;
+            gameState.whiteTime = secs;
+            gameState.blackTime = secs;
+            gameState.increment = preset.increment;
+        }
+        gameState.offlineLastTick = Date.now();
+
+        // Orientation
+        if (gameSettings.mode === 'ai' && gameSettings.aiColor === 'white') {
+            boardConfig.orientation = 'black';
+        } else {
+            boardConfig.orientation = 'white';
+        }
     }
 
-    // Orientation
-    if (gameSettings.mode === 'ai' && gameSettings.aiColor === 'white') {
-        boardConfig.orientation = 'black';
-    } else {
-        boardConfig.orientation = 'white';
-    }
-
+    applyPlayerIdentityUI();
     renderBoard();
     updateUI();
     startTimer();
     updateControlsState();
+    updateOnlineGameStatus();
     maybePrefetchHumanPosition();
 
     checkEngineTurn();
 }
 
 function startTimer() {
-    if (gameState.timerInterval) clearInterval(gameState.timerInterval);
-    if (gameSettings.timeControl === 'unlimited') return;
+    if (gameState.timerInterval) {
+        clearInterval(gameState.timerInterval);
+        gameState.timerInterval = null;
+    }
 
+    if (isP2PGameActive()) {
+        startOnlineTicker();
+        return;
+    }
+    stopOnlineTicker();
+
+    if (gameSettings.timeControl === 'unlimited') return;
+    if (gameState.whiteTime === Infinity) return;
+
+    // Timestamp-based, 100 ms tick: no drift when the tab is throttled and
+    // tenths stay fluid under 20 seconds, like the online clock.
+    gameState.offlineLastTick = Date.now();
     gameState.timerInterval = setInterval(() => {
         if (gameState.isGameOver) return;
+        const now = Date.now();
+        const elapsed = Math.max(0, (now - gameState.offlineLastTick) / 1000);
+        gameState.offlineLastTick = now;
 
         if (game.turn() === 'w') {
-            gameState.whiteTime--;
-            if (gameState.whiteTime <= 0) endGame('black', 'temps épuisé');
+            gameState.whiteTime = Math.max(0, gameState.whiteTime - elapsed);
+            if (gameState.whiteTime <= 0) endGame('black', 'Temps épuisé');
         } else {
-            gameState.blackTime--;
-            if (gameState.blackTime <= 0) endGame('white', 'temps épuisé');
+            gameState.blackTime = Math.max(0, gameState.blackTime - elapsed);
+            if (gameState.blackTime <= 0) endGame('white', 'Temps épuisé');
         }
         updateTimerDisplay();
-    }, 1000);
+    }, 100);
 }
 
 function updateTimerDisplay() {
-    const format = (t) => {
-        if (t === Infinity) return "∞";
-        if (t < 0) return "0:00";
-        const m = Math.floor(t / 60);
-        const s = Math.floor(t % 60);
-        return `${m}:${s.toString().padStart(2, '0')}`;
-    };
+    const online = isP2PGameActive() && p2p.clock;
+    let whiteMs, blackMs, turn, unlimited = false;
 
-    let bottomTime, topTime;
-
-    if (boardConfig.orientation === 'white') {
-        bottomTime = gameState.whiteTime;
-        topTime = gameState.blackTime;
-
-        elements.timers.bottom.classList.toggle('active-turn', game.turn() === 'w');
-        elements.timers.top.classList.toggle('active-turn', game.turn() === 'b');
+    if (online) {
+        const rem = p2p.clock.remaining(Date.now());
+        whiteMs = rem.whiteMs;
+        blackMs = rem.blackMs;
+        turn = rem.turn;
+        unlimited = rem.unlimited;
     } else {
-        bottomTime = gameState.blackTime;
-        topTime = gameState.whiteTime;
-
-        elements.timers.bottom.classList.toggle('active-turn', game.turn() === 'b');
-        elements.timers.top.classList.toggle('active-turn', game.turn() === 'w');
+        turn = game.turn();
+        unlimited = gameSettings.timeControl === 'unlimited' || gameState.whiteTime === Infinity;
+        whiteMs = gameState.whiteTime === Infinity ? -1 : gameState.whiteTime * 1000;
+        blackMs = gameState.blackTime === Infinity ? -1 : gameState.blackTime * 1000;
     }
 
-    elements.timers.bottom.textContent = format(bottomTime);
-    elements.timers.top.textContent = format(topTime);
+    const format = (ms) => formatClock(ms);
 
-    elements.timers.bottom.classList.toggle('low', bottomTime < 30);
-    elements.timers.top.classList.toggle('low', topTime < 30);
+    const bottomIsWhite = boardConfig.orientation === 'white';
+    const bottomMs = bottomIsWhite ? whiteMs : blackMs;
+    const topMs = bottomIsWhite ? blackMs : whiteMs;
+    const bottomColor = bottomIsWhite ? 'w' : 'b';
+    const topColor = bottomIsWhite ? 'b' : 'w';
+    const active = !gameState.isGameOver;
+
+    elements.timers.bottom.textContent = format(bottomMs);
+    elements.timers.top.textContent = format(topMs);
+
+    elements.timers.bottom.classList.toggle('active-turn', active && turn === bottomColor);
+    elements.timers.top.classList.toggle('active-turn', active && turn === topColor);
+
+    const lowThreshold = 20_000;
+    elements.timers.bottom.classList.toggle('low', !unlimited && bottomMs >= 0 && bottomMs < lowThreshold);
+    elements.timers.top.classList.toggle('low', !unlimited && topMs >= 0 && topMs < lowThreshold);
+
+    // Audible warning once per side when it first drops under 10 seconds.
+    if (active && !unlimited) {
+        const activeMs = turn === 'w' ? whiteMs : blackMs;
+        if (activeMs > 0 && activeMs <= 10_000 && !gameState.tenWarned.has(turn)) {
+            gameState.tenWarned.add(turn);
+            playSound('tenseconds');
+        }
+    }
 }
 
-function finalizeMove(from, to, promotion = 'q', source = 'human') {
-    const fenBefore = game.fen();
+function finalizeMove(from, to, promotion = 'q', source = 'human', remoteClock = null) {
+    const online = isP2PGameActive();
     const movingColor = game.turn();
+
+    if (online && source === 'human') {
+        if (!p2p.connected) {
+            showToast('Connexion interrompue : impossible de jouer ce coup.', 'error');
+            return null;
+        }
+        if (movingColor !== p2p.localColor) return null;
+        const rem = p2p.clock?.remaining(Date.now());
+        if (rem && !rem.unlimited && rem[movingColor === 'w' ? 'whiteMs' : 'blackMs'] <= 0) {
+            triggerOnlineFlag(movingColor);
+            return null;
+        }
+    }
+    if (online && source === 'remote' && movingColor !== p2p.remoteColor) return null;
+
+    const fenBefore = game.fen();
     const plyBefore = gameState.history.length;
 
     const move = game.move({
@@ -403,15 +646,37 @@ function finalizeMove(from, to, promotion = 'q', source = 'human') {
     });
 
     if (move) {
-        // Increment
-        if (gameState.increment > 0 && gameSettings.timeControl !== 'unlimited') {
-            if (game.turn() === 'b') gameState.whiteTime += gameState.increment; // White moved, now black's turn
-            else gameState.blackTime += gameState.increment;
+        if (online) {
+            // The clock is updated before any broadcast so the `move` message
+            // carries the exact remaining times (increment included).
+            if (source === 'human') {
+                const applied = p2p.clock.applyLocalMove(movingColor, Date.now());
+                if (!applied.ok) {
+                    game.undo();
+                    if (applied.error === 'flagged') triggerOnlineFlag(movingColor);
+                    return null;
+                }
+            } else if (source === 'remote') {
+                p2p.clock.applyRemoteMove(movingColor, remoteClock || {}, Date.now());
+            }
+            clearOnlineFlagTimer();
+            scheduleOnlineFlagCheck();
+        } else {
+            if (gameState.increment > 0 && gameSettings.timeControl !== 'unlimited' && gameState.whiteTime !== Infinity) {
+                // Offline increment (seconds): White moved -> black's turn, etc.
+                if (game.turn() === 'b') gameState.whiteTime += gameState.increment;
+                else gameState.blackTime += gameState.increment;
+            }
+            // The clock keeps running across moves; only the reference point moves.
+            gameState.offlineLastTick = Date.now();
         }
 
         if (gameSettings.soundEnabled) {
             let sound = 'move';
-            if (move.flags.includes('c')) sound = 'capture';
+            if (move.flags.includes('k') || move.flags.includes('q')) sound = 'castle';
+            else if (move.flags.includes('p')) sound = 'promote';
+            else if (move.flags.includes('c') || move.flags.includes('e')) sound = 'capture';
+            if (online && source === 'remote' && sound === 'move') sound = 'opponent';
             if (game.in_check()) sound = 'check';
             playSound(sound);
         }
@@ -420,8 +685,29 @@ function finalizeMove(from, to, promotion = 'q', source = 'human') {
         gameState.history.push({ fen: game.fen(), move: move });
         gameState.selectedSquare = null;
 
+        // Pass-and-play auto-rotation: the side to move stays at the bottom.
+        if (!online && source === 'human' && gameSettings.mode === 'human' && gameSettings.autoFlip) {
+            boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
+            applyPlayerIdentityUI();
+        }
+
         renderBoard();
         updateUI();
+
+        if (online && source === 'human') {
+            const rem = p2p.clock.remaining(Date.now());
+            sendP2P('move', {
+                v: P2P_PROTOCOL_VERSION,
+                gameId: p2p.gameId,
+                ply: gameState.history.length,
+                from,
+                to,
+                promotion: move.promotion || undefined,
+                san: move.san,
+                clock: { whiteMs: rem.whiteMs, blackMs: rem.blackMs }
+            });
+        }
+
         checkGameEnd();
 
         if (source === 'human' && gameSettings.mode === 'ai' && !gameState.isGameOver) {
@@ -432,7 +718,8 @@ function finalizeMove(from, to, promotion = 'q', source = 'human') {
             maybePrefetchHumanPosition();
             checkEngineTurn();
         }
-    } else {
+        return move;
+    } else if (!online) {
         const targetPiece = game.get(to);
         if (targetPiece && targetPiece.color === game.turn()) {
             gameState.selectedSquare = to;
@@ -442,10 +729,12 @@ function finalizeMove(from, to, promotion = 'q', source = 'human') {
             renderBoard();
         }
     }
+    return null;
 }
 
 function checkEngineTurn() {
-    if (gameSettings.mode === 'human') return;
+    if (gameSettings.mode === 'human' || gameSettings.mode === 'p2p') return;
+    if (!game || gameState.isGameOver || gameState.isEngineThinking) return;
 
     const turn = game.turn();
     let shouldPlay = false;
@@ -471,10 +760,17 @@ function checkEngineTurn() {
         }
 
         gameState.isEngineThinking = true;
+        const generation = gameState.generation;
+        const expectedFen = game.fen();
         const delay = gameSettings.aiDelay ? Math.random() * 500 + 500 : 100;
 
         setTimeout(() => {
-            gameState.stockfish.postMessage(`position fen ${game.fen()}`);
+            if (generation !== gameState.generation || !gameState.stockfish) {
+                gameState.isEngineThinking = false;
+                return;
+            }
+            gameState.engineFen = expectedFen;
+            gameState.stockfish.postMessage(`position fen ${expectedFen}`);
             const depth = Math.max(1, difficultyLevel * 2);
             gameState.stockfish.postMessage(`go depth ${depth}`);
         }, delay);
@@ -482,13 +778,20 @@ function checkEngineTurn() {
 }
 
 function onEngineMove(moveString) {
-    if (!moveString) return;
+    gameState.isEngineThinking = false;
+    if (!moveString || isP2PGameActive()) return;
+    // Ignore a late engine reply computed for a position that no longer exists
+    // (new game, undo, mode switch).
+    if (gameState.engineFen && gameState.engineFen !== game.fen()) {
+        gameState.engineFen = null;
+        return;
+    }
+    gameState.engineFen = null;
     const from = moveString.substring(0, 2);
     const to = moveString.substring(2, 4);
     const promo = moveString.length > 4 ? moveString[4] : 'q';
 
     finalizeMove(from, to, promo, 'engine');
-    gameState.isEngineThinking = false;
 }
 
 function saveAndAnalyze() {
@@ -498,8 +801,14 @@ function saveAndAnalyze() {
 
 function updateControlsState() {
     const hasHistory = gameState.history.length > 0;
-    elements.controls.undo.disabled = gameState.isGameOver || (gameSettings.mode === 'ai-vs-ai') || !hasHistory;
-    elements.controls.resign.disabled = gameState.isGameOver || (gameSettings.mode === 'ai-vs-ai');
+    const online = isP2PGameActive();
+
+    if (elements.controls.draw) elements.controls.draw.classList.toggle('hidden', !online);
+    elements.controls.undo.disabled = gameState.isGameOver || online || (gameSettings.mode === 'ai-vs-ai') || !hasHistory;
+    elements.controls.resign.disabled = gameState.isGameOver || (gameSettings.mode === 'ai-vs-ai') || (online && !p2p.connected);
+    if (elements.controls.draw) {
+        elements.controls.draw.disabled = gameState.isGameOver || !p2p.connected || p2p.drawLocal || p2p.drawRemote;
+    }
     elements.controls.analyze.disabled = !hasHistory;
     elements.controls.export.disabled = !hasHistory;
 }
@@ -519,16 +828,23 @@ function setupBoardInteractions() {
     board.addEventListener('contextmenu', e => e.preventDefault());
 }
 
+function isHumanTurnNow() {
+    if (!game || gameState.isGameOver) return false;
+    if (isP2PGameActive()) return p2p.connected && game.turn() === p2p.localColor;
+    if (gameSettings.mode === 'human') return true;
+    if (gameSettings.mode === 'ai') {
+        const turn = game.turn();
+        return (gameSettings.aiColor === 'black' && turn === 'w') ||
+            (gameSettings.aiColor === 'white' && turn === 'b');
+    }
+    return false;
+}
+
 function handleInputStart(point, originalEvent) {
     if (gameState.isGameOver || gameState.isEngineThinking ||
-        (gameSettings.mode === 'ai-vs-ai')) return;
+        (gameSettings.mode === 'ai-vs-ai') || !isHumanTurnNow()) return;
 
     const turn = game.turn();
-    const isHumanTurn = (gameSettings.mode === 'human') ||
-        (gameSettings.mode === 'ai' &&
-            ((gameSettings.aiColor === 'black' && turn === 'w') ||
-                (gameSettings.aiColor === 'white' && turn === 'b')));
-    if (!isHumanTurn) return;
 
     const squareEl = document.elementFromPoint(point.clientX, point.clientY)?.closest('.square');
     if (!squareEl) return;
@@ -567,11 +883,33 @@ function handleInputEnd(e) {
     clearDrag();
 }
 
+const PIECE_GLYPHS = {
+    w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
+    b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
+};
+
+function getPieceGlyph(piece) {
+    return PIECE_GLYPHS[piece.color]?.[piece.type] || '';
+}
+
+function applyPieceAppearance(el, piece) {
+    if (boardConfig.style === 'ascii') {
+        el.classList.add('piece-ascii');
+        el.style.backgroundImage = 'none';
+        el.textContent = getPieceGlyph(piece);
+    } else {
+        el.classList.remove('piece-ascii');
+        el.textContent = '';
+        const code = (piece.color === 'w' ? 'w' : 'b') + piece.type;
+        el.style.backgroundImage = `url('pieces/${code}.png')`;
+    }
+}
+
 function createDraggedPiece(piece, x, y) {
     draggedPieceEl = document.createElement('div');
     draggedPieceEl.classList.add('piece', 'dragged-piece');
-    const code = (piece.color === 'w' ? 'w' : 'b') + piece.type;
-    draggedPieceEl.style.backgroundImage = `url('pieces/${code}.png')`;
+    applyPieceAppearance(draggedPieceEl, piece);
+    if (boardConfig.style === 'ascii') draggedPieceEl.classList.add('dragged-ascii');
     document.body.appendChild(draggedPieceEl);
     updateDraggedPiece(x, y);
 }
@@ -646,8 +984,7 @@ function renderBoard() {
             if (piece) {
                 const pDiv = document.createElement('div');
                 pDiv.className = 'piece';
-                const code = (piece.color === 'w' ? 'w' : 'b') + piece.type;
-                pDiv.style.backgroundImage = `url('pieces/${code}.png')`;
+                applyPieceAppearance(pDiv, piece);
                 square.appendChild(pDiv);
             }
             boardEl.appendChild(square);
@@ -681,6 +1018,7 @@ function showLegalMoves(source) {
 
 function attemptMove(from, to) {
     const piece = game.get(from);
+    if (!piece) return;
     if (piece.type === 'p' && ((piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1'))) {
         showPromotionModal(piece.color, (promoType) => finalizeMove(from, to, promoType));
         return;
@@ -689,11 +1027,16 @@ function attemptMove(from, to) {
 }
 
 function playSound(type) {
+    if (!gameSettings.soundEnabled) return;
     const soundMap = {
-        'move': 'move-self.mp3', 'capture': 'capture.mp3', 'check': 'move-check.mp3',
+        'move': 'move-self.mp3', 'opponent': 'move-opponent.mp3', 'capture': 'capture.mp3', 'check': 'move-check.mp3',
         'castle': 'castle.mp3', 'promote': 'promote.mp3', 'start': 'game-start.mp3',
         'end': 'game-end.mp3', 'win': 'game-win.mp3', 'lose': 'game-lose.mp3',
-        'draw': 'game-draw.mp3', 'illegal': 'illegal.mp3', 'click': 'click.mp3'
+        'draw': 'game-draw.mp3', 'illegal': 'illegal.mp3', 'click': 'click.mp3',
+        'tenseconds': 'tenseconds.mp3', 'premove': 'premove.mp3',
+        'drawoffer': 'drawoffer.mp3', 'decline': 'decline.mp3',
+        'correct': 'correct.mp3', 'incorrect': 'incorrect.mp3',
+        'event-start': 'event-start.mp3', 'event-end': 'event-end.mp3'
     };
     const audio = new Audio(`sounds/${soundMap[type] || type + '.mp3'}`);
     audio.play().catch(e => { });
@@ -715,30 +1058,104 @@ function showPromotionModal(color, callback) {
 }
 
 function checkGameEnd() {
-    if (game.game_over()) {
-        gameState.isGameOver = true;
-        let reason = '';
-        if (game.in_checkmate()) reason = "Échec et mat";
-        else if (game.in_draw()) reason = "Partie nulle";
-        else if (game.in_stalemate()) reason = "Pat";
+    if (!game.game_over() || gameState.resultDeclared) return;
 
-        endGame(game.turn() === 'w' ? 'black' : 'white', reason);
+    let winner = 'draw';
+    let reason = 'Partie nulle';
+    if (game.in_checkmate()) {
+        winner = game.turn() === 'w' ? 'black' : 'white';
+        reason = 'Échec et mat';
+    } else if (game.in_stalemate()) {
+        reason = 'Pat';
+    } else if (game.insufficient_material()) {
+        reason = 'Matériel insuffisant';
+    } else if (game.in_threefold_repetition()) {
+        reason = 'Triple répétition';
+    } else if (game.in_draw()) {
+        reason = 'Règle des 50 coups';
     }
+    endGame(winner, reason);
 }
 
-function endGame(winner, reason) {
-    if (gameState.timerInterval) clearInterval(gameState.timerInterval);
-    elements.status.text.textContent = `${winner === 'white' ? 'Blancs' : 'Noirs'} gagnent (${reason})`;
+function endGame(winner, reason, options = {}) {
+    if (gameState.resultDeclared) return;
+    gameState.resultDeclared = true;
+    gameState.isGameOver = true;
+
+    const online = isP2PGameActive();
+    let localColor = null;
+
+    if (gameState.timerInterval) {
+        clearInterval(gameState.timerInterval);
+        gameState.timerInterval = null;
+    }
+    stopOnlineTicker();
+
+    if (online) {
+        p2p.clock?.stop(Date.now());
+        localColor = p2p.localColor;
+        if (!options.remote && p2p.connected) {
+            sendP2P('gameOver', {
+                v: P2P_PROTOCOL_VERSION,
+                gameId: p2p.gameId,
+                winner,
+                reason,
+                ply: gameState.history.length
+            });
+        }
+    } else if (gameSettings.mode === 'ai') {
+        localColor = gameSettings.aiColor === 'white' ? 'b' : 'w';
+    }
+
+    const statusText = winner === 'draw'
+        ? `Partie nulle (${reason})`
+        : `${colorName(winner)} gagnent (${reason})`;
+    elements.status.text.textContent = statusText;
     elements.status.overlay.classList.remove('hidden');
 
-    // Show Modal
     const title = elements.screens.end.querySelector('#end-title');
     const subtitle = elements.screens.end.querySelector('#end-reason');
-    if (winner === 'draw') title.textContent = "Partie Nulle";
-    else title.textContent = (winner === 'white' ? "Les Blancs" : "Les Noirs") + " Gagnent !";
+    if (winner === 'draw') {
+        title.textContent = 'Partie nulle';
+    } else if (localColor) {
+        title.textContent = winner === localColor ? 'Victoire !' : 'Défaite';
+    } else {
+        title.textContent = (winner === 'white' ? 'Les Blancs' : 'Les Noirs') + ' gagnent !';
+    }
     subtitle.textContent = reason;
+
+    const playAgainBtn = document.getElementById('modal-play-again');
+    const rematchStatus = document.getElementById('rematch-status');
+    const quickRematch = document.getElementById('quick-rematch');
+    if (online) {
+        p2p.lastResult = { winner, reason };
+        closeP2PModal(false);
+        p2p.rematchLocal = false;
+        p2p.rematchRemote = false;
+        if (playAgainBtn) {
+            playAgainBtn.disabled = !p2p.connected;
+            playAgainBtn.innerHTML = '<i class="fas fa-redo"></i> Proposer une revanche';
+        }
+        if (quickRematch) quickRematch.disabled = !p2p.connected;
+        if (rematchStatus) {
+            rematchStatus.textContent = '';
+            rematchStatus.classList.add('hidden');
+        }
+    } else if (playAgainBtn) {
+        playAgainBtn.disabled = false;
+        playAgainBtn.textContent = 'Rejouer';
+        if (rematchStatus) rematchStatus.classList.add('hidden');
+    }
+
     elements.screens.end.classList.remove('hidden');
     updateControlsState();
+    updateOnlineGameStatus();
+
+    if (localColor) {
+        playSound(winner === 'draw' ? 'draw' : (winner === localColor ? 'win' : 'lose'));
+    } else {
+        playSound(winner === 'draw' ? 'draw' : 'win');
+    }
 }
 
 function toggleTheme() {
@@ -752,24 +1169,71 @@ function toggleModal(id, show) {
 }
 
 function resignGame() {
-    if (!gameState.isGameOver && gameSettings.mode !== 'ai-vs-ai') {
-        endGame(game.turn() === 'w' ? 'black' : 'white', "Abandon");
+    if (gameState.isGameOver || gameSettings.mode === 'ai-vs-ai') return;
+
+    if (isP2PGameActive()) {
+        if (!p2p.connected) {
+            showToast('Connexion interrompue : utilisez le bouton Quitter.', 'error');
+            return;
+        }
+        openP2PModal({
+            title: 'Abandonner la partie ?',
+            text: 'Votre adversaire sera déclaré vainqueur immédiatement.',
+            acceptText: 'Abandonner',
+            declineText: 'Continuer',
+            danger: true,
+            onAccept: () => endGame(p2p.remoteColor, 'Abandon')
+        });
+        return;
     }
+
+    let winner;
+    if (gameSettings.mode === 'ai') winner = gameSettings.aiColor;
+    else winner = game.turn() === 'w' ? 'black' : 'white';
+    endGame(winner, 'Abandon');
 }
 
 function undoMove() {
-    if (gameState.isGameOver || gameState.isEngineThinking || gameSettings.mode === 'ai-vs-ai') return;
+    if (gameState.isGameOver || gameState.isEngineThinking || gameSettings.mode === 'ai-vs-ai' || isP2PGameActive()) return;
     const count = (gameSettings.mode === 'ai') ? 2 : 1;
     for (let i = 0; i < count; i++) {
         const move = game.undo();
         if (move) gameState.history.pop();
     }
     gameState.generation++;
+    gameState.engineFen = null;
     cancelBlunderCheck();
     cancelLaserEffect();
+    if (gameSettings.mode === 'human' && gameSettings.autoFlip) {
+        boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
+    }
+    applyPlayerIdentityUI();
     renderBoard();
     gameState.selectedSquare = null;
     updateUI();
+    updateControlsState();
+    checkEngineTurn();
+}
+
+function exportPGN() {
+    if (!game || !gameState.history.length) return;
+    const pgn = game.pgn();
+    copyToClipboard(pgn)
+        .then(() => showToast('PGN copié dans le presse-papiers.', 'success'))
+        .catch(() => showToast('Copie impossible : le PGN a été téléchargé.', 'info'));
+
+    try {
+        const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const date = new Date().toISOString().slice(0, 10);
+        a.href = url;
+        a.download = `dfwchess-${date}.pgn`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (_) { /* clipboard copy already attempted */ }
 }
 
 function syncDFWChessNativeWidget() {
@@ -978,6 +1442,7 @@ function initEvilAlwaysSetting() {
 }
 
 function applyBotUI(forceEvil = null) {
+    if (isP2PGameActive()) return;
     const bot = AI_BOTS[gameSettings.bot] || AI_BOTS.stockfish;
     const avatar = document.getElementById('top-avatar');
     const nameEl = document.getElementById('top-player-name');
@@ -1400,6 +1865,1366 @@ function playLaserSound(botDef) {
             osc.stop(t + 0.36);
         });
     } catch (_) { }
+}
+
+// ===================================================================
+// ONLINE P2P — lobby, game protocol, chat, draw/rematch, disconnects
+// ===================================================================
+
+function isP2PGameActive() {
+    return Boolean(p2p.active);
+}
+
+function sendP2P(type, payload = {}) {
+    if (!p2p.connection || !p2p.connected) return false;
+    return p2p.connection.send(type, { v: P2P_PROTOCOL_VERSION, ...payload });
+}
+
+function getInviteTokenFromLocation() {
+    return extractInviteToken(window.location.hash || '');
+}
+
+function initP2PUI() {
+    const createBtn = document.getElementById('p2p-create-btn');
+    const joinBtn = document.getElementById('p2p-join-btn');
+    const joinSubmit = document.getElementById('p2p-join-submit');
+    const connectBtn = document.getElementById('p2p-connect-btn');
+    const cancelBtn = document.getElementById('p2p-cancel-btn');
+    const leaveBtn = document.getElementById('p2p-leave-btn');
+    const chatForm = document.getElementById('p2p-chat-form');
+    const chatInput = document.getElementById('p2p-chat-input');
+    const nameInput = document.getElementById('p2p-name-input');
+    const acceptBtn = document.getElementById('p2p-modal-accept');
+    const declineBtn = document.getElementById('p2p-modal-decline');
+
+    if (!P2PConnection.isSupported()) {
+        [createBtn, joinBtn, joinSubmit, connectBtn].forEach(btn => {
+            if (btn) btn.disabled = true;
+        });
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur : le mode en ligne est indisponible.', 'error');
+    }
+
+    try {
+        const saved = localStorage.getItem('dfwchess_pseudo');
+        if (saved && nameInput && !nameInput.value) nameInput.value = sanitizeName(saved, '');
+    } catch (_) { /* storage may be unavailable */ }
+
+    nameInput?.addEventListener('change', () => {
+        const clean = sanitizeName(nameInput.value, 'Joueur');
+        nameInput.value = clean;
+        p2p.localName = clean;
+        try { localStorage.setItem('dfwchess_pseudo', clean); } catch (_) { }
+    });
+    nameInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            nameInput.blur();
+        }
+    });
+
+    document.querySelectorAll('input[name="p2p-color"]').forEach(input => {
+        input.addEventListener('change', () => {
+            if (input.checked) gameSettings.p2pColor = input.value;
+        });
+    });
+
+    createBtn?.addEventListener('click', handleCreateInvitation);
+    joinBtn?.addEventListener('click', () => {
+        if (p2p.lobbyBusy) return;
+        showLobbyPanel('join');
+        setLobbyStatus('');
+        document.getElementById('p2p-offer-input')?.focus();
+    });
+    joinSubmit?.addEventListener('click', handleJoinSubmit);
+    connectBtn?.addEventListener('click', handleConnectAnswer);
+    cancelBtn?.addEventListener('click', () => {
+        if (p2p.active) return;
+        resetP2PLobby({ closeConnection: true });
+    });
+    leaveBtn?.addEventListener('click', handleP2PLeaveClick);
+
+    document.querySelectorAll('[data-copy-target]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = document.getElementById(btn.dataset.copyTarget);
+            if (!target) return;
+            const value = 'value' in target ? target.value : target.textContent;
+            if (!value) {
+                showToast('Rien à copier pour l’instant.', 'info');
+                return;
+            }
+            copyToClipboard(value)
+                .then(() => showToast('Copié dans le presse-papiers.', 'success'))
+                .catch(() => showToast('Copie impossible : sélectionnez le texte manuellement.', 'error'));
+        });
+    });
+
+    chatForm?.addEventListener('submit', handleChatSubmit);
+    chatInput?.addEventListener('focus', clearChatUnread);
+
+    acceptBtn?.addEventListener('click', () => {
+        const handlers = p2p.modalHandlers;
+        p2p.modalHandlers = null;
+        document.getElementById('p2p-modal')?.classList.add('hidden');
+        if (typeof handlers?.onAccept === 'function') {
+            try { handlers.onAccept(); } catch (err) { console.error('[P2P] modal accept', err); }
+        }
+    });
+    declineBtn?.addEventListener('click', () => {
+        const handlers = p2p.modalHandlers;
+        p2p.modalHandlers = null;
+        document.getElementById('p2p-modal')?.classList.add('hidden');
+        if (typeof handlers?.onDecline === 'function') {
+            try { handlers.onDecline(); } catch (err) { console.error('[P2P] modal decline', err); }
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const modal = document.getElementById('p2p-modal');
+        if (modal && !modal.classList.contains('hidden')) closeP2PModal(true);
+    });
+
+    window.addEventListener('focus', clearChatUnread);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) clearChatUnread();
+    });
+    window.addEventListener('hashchange', () => {
+        if (p2p.active || p2p.connection || p2p.lobbyBusy) return;
+        const token = getInviteTokenFromLocation();
+        if (token) applyInviteFromLink(token);
+    });
+    window.addEventListener('beforeunload', () => {
+        if (p2p.connection?.isOpen && p2p.active) {
+            try {
+                p2p.connection.send('leave', {
+                    v: P2P_PROTOCOL_VERSION,
+                    gameId: p2p.gameId,
+                    reason: 'Abandon'
+                });
+            } catch (_) { /* page is unloading */ }
+        }
+    });
+
+    showLobbyPanel('idle');
+}
+
+function handleP2PInviteLinkOnLoad() {
+    const token = getInviteTokenFromLocation();
+    if (!token) return;
+    applyInviteFromLink(token);
+}
+
+function applyInviteFromLink(token) {
+    const cleanToken = extractInviteToken(token);
+    if (!cleanToken) return;
+
+    // Switch the open menu to the online mode.
+    const p2pRadio = document.querySelector('input[name="game-mode"][value="p2p"]');
+    if (p2pRadio) p2pRadio.checked = true;
+    gameSettings.mode = 'p2p';
+    updateMenuVisibility();
+    elements.screens.menu.style.display = 'flex';
+
+    if (p2p.active || p2p.connection) leaveP2PSession({ silent: true });
+
+    const offerInput = document.getElementById('p2p-offer-input');
+    if (offerInput) offerInput.value = cleanToken;
+
+    // An invite means this browser is the guest: generate the answer now.
+    readLobbyIdentity();
+    handleJoinSubmit();
+}
+
+function readLobbyIdentity() {
+    const input = document.getElementById('p2p-name-input');
+    const name = sanitizeName(input?.value || '', 'Joueur');
+    if (input) input.value = name;
+    p2p.localName = name;
+    try { localStorage.setItem('dfwchess_pseudo', name); } catch (_) { }
+
+    const checked = document.querySelector('input[name="p2p-color"]:checked');
+    if (checked && ['random', 'white', 'black'].includes(checked.value)) {
+        gameSettings.p2pColor = checked.value;
+    }
+    return name;
+}
+
+function resolveHostColor() {
+    if (gameSettings.p2pColor === 'white') return 'w';
+    if (gameSettings.p2pColor === 'black') return 'b';
+    return Math.random() < 0.5 ? 'w' : 'b';
+}
+
+function setLobbyStatus(message, type = '') {
+    const el = document.getElementById('p2p-lobby-status');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('error', type === 'error');
+    el.classList.toggle('success', type === 'success');
+}
+
+function updateLobbyInputsEnabled(enabled) {
+    const nameInput = document.getElementById('p2p-name-input');
+    if (nameInput) nameInput.disabled = !enabled;
+    document.querySelectorAll('input[name="p2p-color"]').forEach(radio => {
+        radio.disabled = !enabled;
+    });
+}
+
+function showLobbyPanel(step) {
+    p2p.lobbyStep = step;
+    const actions = document.getElementById('p2p-lobby-actions');
+    const join = document.getElementById('p2p-join-panel');
+    const host = document.getElementById('p2p-host-panel');
+    const guest = document.getElementById('p2p-guest-panel');
+    const cancel = document.getElementById('p2p-cancel-btn');
+
+    if (actions) actions.classList.toggle('hidden', step !== 'idle');
+    if (join) join.classList.toggle('hidden', step !== 'join');
+    if (host) host.classList.toggle('hidden', step !== 'host');
+    if (guest) guest.classList.toggle('hidden', step !== 'guest');
+    if (cancel) cancel.classList.toggle('hidden', step === 'idle');
+    updateLobbyInputsEnabled(step === 'idle' || step === 'join');
+}
+
+function resetP2PLobby({ closeConnection = false } = {}) {
+    if (closeConnection) destroyConnection();
+    p2p.role = null;
+    p2p.inRoom = false;
+    p2p.connected = false;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.hostColor = null;
+    p2p.chosenHostColor = null;
+    p2p.pendingConfig = null;
+    p2p.lobbyBusy = false;
+    p2p.hostName = '';
+    p2p.guestName = '';
+
+    const clearField = (id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    };
+    clearField('p2p-link-output');
+    clearField('p2p-answer-output');
+    clearField('p2p-offer-input');
+    clearField('p2p-answer-input');
+
+    updateLobbyInputsEnabled(true);
+    showLobbyPanel('idle');
+    setLobbyStatus('');
+}
+
+function destroyConnection() {
+    const conn = p2p.connection;
+    p2p.connection = null;
+    if (!conn) return;
+    conn.removeEventListener('open', onP2POpen);
+    conn.removeEventListener('state', onP2PState);
+    conn.removeEventListener('close', onP2PClose);
+    conn.removeEventListener('message', handleP2PMessage);
+    conn.removeEventListener('latency', onP2PLatency);
+    conn.removeEventListener('error', onP2PError);
+    try { conn.reset(); } catch (_) { /* ignore */ }
+}
+
+function createConnection() {
+    destroyConnection();
+    const conn = new P2PConnection();
+    p2p.connection = conn;
+    p2p.disconnectNotified = false;
+    conn.addEventListener('open', onP2POpen);
+    conn.addEventListener('state', onP2PState);
+    conn.addEventListener('close', onP2PClose);
+    conn.addEventListener('message', handleP2PMessage);
+    conn.addEventListener('latency', onP2PLatency);
+    conn.addEventListener('error', onP2PError);
+    return conn;
+}
+
+function connectionErrorMessage(err, fallback) {
+    const message = err?.message || fallback;
+    if (/Failed to fetch|NetworkError|InvalidStateError/i.test(message)) {
+        return 'La connexion directe a échoué. Vérifiez les codes et réessayez.';
+    }
+    return message;
+}
+
+async function handleCreateInvitation() {
+    if (p2p.lobbyBusy) return;
+    if (!P2PConnection.isSupported()) {
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+
+    readCustomTimeInputs();
+    const localName = readLobbyIdentity();
+    const config = normalizeLobbyConfig({
+        timeControl: gameSettings.timeControl,
+        customTime: gameSettings.customTime
+    });
+
+    p2p.lobbyBusy = true;
+    p2p.role = 'host';
+    p2p.inRoom = true;
+    p2p.pendingConfig = config;
+    p2p.chosenHostColor = resolveHostColor();
+    p2p.hostColor = p2p.chosenHostColor;
+    p2p.localName = localName;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.gameId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    p2p.active = false;
+    p2p.connected = false;
+
+    showLobbyPanel('host');
+    const linkOutput = document.getElementById('p2p-link-output');
+    if (linkOutput) linkOutput.value = '';
+    setLobbyStatus('Création de l’invitation…', '');
+
+    try {
+        const conn = createConnection();
+        const token = await conn.createOffer();
+        if (p2p.connection !== conn || p2p.role !== 'host' || p2p.lobbyStep !== 'host') return;
+        const link = buildInviteLink(window.location.href, token);
+        if (linkOutput) linkOutput.value = link;
+        setLobbyStatus('Invitation prête. Envoyez le lien à votre adversaire, puis collez sa réponse ci-dessous.', 'success');
+        updateOnlineGameStatus();
+    } catch (err) {
+        console.error('[P2P] createOffer failed', err);
+        if (p2p.role === 'host' && p2p.lobbyStep === 'host') {
+            setLobbyStatus(connectionErrorMessage(err, 'Impossible de créer l’invitation.'), 'error');
+        }
+    } finally {
+        p2p.lobbyBusy = false;
+    }
+}
+
+async function handleJoinSubmit() {
+    if (p2p.lobbyBusy) return;
+    if (!P2PConnection.isSupported()) {
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+
+    const offerInput = document.getElementById('p2p-offer-input');
+    const token = extractInviteToken(offerInput?.value || '');
+    if (!token) {
+        setLobbyStatus('Collez d’abord le lien ou le code d’invitation.', 'error');
+        offerInput?.focus();
+        return;
+    }
+
+    const localName = readLobbyIdentity();
+
+    p2p.lobbyBusy = true;
+    p2p.role = 'guest';
+    p2p.inRoom = true;
+    p2p.localName = localName;
+    p2p.helloName = '';
+    p2p.active = false;
+    p2p.connected = false;
+    p2p.gameId = null;
+    showLobbyPanel('guest');
+    const answerOutput = document.getElementById('p2p-answer-output');
+    if (answerOutput) answerOutput.value = '';
+    setLobbyStatus('Lecture de l’invitation…', '');
+
+    try {
+        const conn = createConnection();
+        const answerToken = await conn.acceptOffer(token);
+        if (p2p.connection !== conn || p2p.role !== 'guest' || p2p.lobbyStep !== 'guest') return;
+        if (answerOutput) answerOutput.value = answerToken;
+        if (offerInput) offerInput.value = '';
+        setLobbyStatus('Réponse générée. Renvoyez-la à l’hôte : la partie démarrera dès qu’il l’aura collée.', 'success');
+        updateOnlineGameStatus();
+    } catch (err) {
+        console.error('[P2P] acceptOffer failed', err);
+        if (p2p.role === 'guest' && p2p.lobbyStep === 'guest') {
+            setLobbyStatus(connectionErrorMessage(err, 'Impossible de lire cette invitation.'), 'error');
+        }
+    } finally {
+        p2p.lobbyBusy = false;
+    }
+}
+
+async function handleConnectAnswer() {
+    if (p2p.lobbyBusy) return;
+    if (p2p.role !== 'host' || !p2p.connection) {
+        setLobbyStatus('Créez d’abord une invitation.', 'error');
+        return;
+    }
+
+    const answerInput = document.getElementById('p2p-answer-input');
+    const token = extractInviteToken(answerInput?.value || '');
+    if (!token) {
+        setLobbyStatus('Collez la réponse envoyée par votre adversaire.', 'error');
+        answerInput?.focus();
+        return;
+    }
+
+    p2p.lobbyBusy = true;
+    setLobbyStatus('Connexion à votre adversaire…', '');
+    const connectBtn = document.getElementById('p2p-connect-btn');
+    if (connectBtn) connectBtn.disabled = true;
+
+    try {
+        const conn = p2p.connection;
+        await conn.acceptAnswer(token);
+        if (p2p.connection !== conn) return;
+        if (answerInput) answerInput.value = '';
+        setLobbyStatus('Connecté. Échange des informations de partie…', 'success');
+    } catch (err) {
+        console.error('[P2P] acceptAnswer failed', err);
+        setLobbyStatus(connectionErrorMessage(err, 'La connexion a échoué. Vérifiez la réponse et réessayez.'), 'error');
+    } finally {
+        p2p.lobbyBusy = false;
+        if (p2p.connection) {
+            const btn = document.getElementById('p2p-connect-btn');
+            if (btn) btn.disabled = false;
+        }
+    }
+}
+
+// --- Connection events ------------------------------------------------------
+
+function onP2POpen() {
+    p2p.connected = true;
+    p2p.disconnectNotified = false;
+    updateOnlineGameStatus();
+
+    if (!p2p.active) {
+        sendP2P('hello', { name: p2p.localName });
+        if (p2p.role === 'host') {
+            setLobbyStatus('Adversaire connecté. Préparation de la partie…', 'success');
+            // The host waits for the guest's `hello` (which carries their
+            // pseudo) before sending the authoritative `start` message.
+            if (p2p.helloName && !p2p.startIssued) hostSendStart();
+        } else {
+            setLobbyStatus('Connecté à l’hôte. Préparation de la partie…', 'success');
+        }
+    } else {
+        updateControlsState();
+    }
+}
+
+function onP2PState(event) {
+    const state = event.detail?.state;
+    if (state === 'connected') {
+        p2p.connected = Boolean(p2p.connection?.isOpen);
+    } else if (state === 'disconnected' || state === 'failed' || state === 'closed') {
+        p2p.connected = false;
+        if (p2p.active && !gameState.isGameOver && !p2p.disconnectNotified &&
+            state !== 'closed') {
+            p2p.disconnectNotified = true;
+            showToast('Connexion instable avec l’adversaire. La partie est en pause.', 'error');
+            appendChatLine({ system: true, text: 'Connexion interrompue. La partie reprendra si la connexion revient.' });
+        }
+    }
+    updateOnlineGameStatus();
+    if (p2p.active) updateControlsState();
+}
+
+function onP2PClose() {
+    const wasConnected = p2p.connected;
+    p2p.connected = false;
+
+    if (p2p.active && !gameState.isGameOver && !p2p.opponentLeft) {
+        const connState = p2p.connection?.state;
+        if (connState === 'closed' || connState === 'failed') {
+            appendChatLine({ system: true, text: 'Connexion perdue avec l’adversaire.' });
+            if (!p2p.disconnectNotified) {
+                p2p.disconnectNotified = true;
+                showToast('Connexion perdue avec l’adversaire.', 'error');
+            }
+        }
+        updateControlsState();
+        updateRematchUI();
+    } else if (!p2p.active && p2p.inRoom && wasConnected) {
+        setLobbyStatus('Connexion fermée.', 'error');
+    }
+    updateOnlineGameStatus();
+}
+
+function onP2PLatency(event) {
+    const ping = document.getElementById('p2p-ping');
+    if (!ping) return;
+    const latency = event.detail?.latency;
+    ping.textContent = p2p.connected && Number.isFinite(latency) ? `${latency} ms` : '';
+}
+
+function onP2PError(event) {
+    const message = event.detail?.message || 'Erreur de connexion.';
+    showToast(message, 'error');
+    if (!p2p.active) setLobbyStatus(message, 'error');
+}
+
+// --- Starting a round -------------------------------------------------------
+
+function hostSendStart({ swapColors = false, rematch = false } = {}) {
+    if (p2p.role !== 'host' || !p2p.connected || !p2p.connection?.isOpen) return;
+    if (!rematch && p2p.startIssued) return;
+
+    if (swapColors && (p2p.hostColor === 'w' || p2p.hostColor === 'b')) {
+        p2p.hostColor = otherColor(p2p.hostColor);
+    } else if (p2p.hostColor !== 'w' && p2p.hostColor !== 'b') {
+        p2p.hostColor = p2p.chosenHostColor || resolveHostColor();
+    }
+
+    const hostColor = p2p.hostColor;
+    const hostName = sanitizeName(p2p.localName, 'Hôte');
+    const guestName = sanitizeName(p2p.helloName || p2p.remoteName, 'Invité');
+    const whiteName = hostColor === 'w' ? hostName : guestName;
+    const blackName = hostColor === 'w' ? guestName : hostName;
+
+    const baseConfig = rematch
+        ? (p2p.config || p2p.pendingConfig)
+        : (p2p.pendingConfig || p2p.config);
+    const clockConfig = sanitizeClockConfig(
+        baseConfig && typeof baseConfig === 'object'
+            ? baseConfig
+            : normalizeLobbyConfig({ timeControl: gameSettings.timeControl, customTime: gameSettings.customTime })
+    );
+
+    const gameId = rematch
+        ? `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+        : (p2p.gameId || `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+
+    const msg = {
+        gameId,
+        hostColor,
+        whiteName,
+        blackName,
+        hostName,
+        clockConfig
+    };
+
+    if (rematch || !p2p.gameId) p2p.gameId = gameId;
+    if (!sendP2P('start', msg)) return;
+    if (!rematch) p2p.startIssued = true;
+
+    beginOnlineGame({
+        gameId,
+        hostColor,
+        whiteName,
+        blackName,
+        hostName,
+        guestName,
+        clockConfig
+    });
+}
+
+function handleHelloMessage(msg) {
+    const fallback = p2p.role === 'host' ? 'Invité' : 'Hôte';
+    p2p.helloName = sanitizeName(msg.name, fallback);
+    if (p2p.role === 'host' && p2p.connected && !p2p.startIssued && !p2p.active) {
+        hostSendStart();
+    }
+}
+
+function handleStartMessage(msg) {
+    if (p2p.role !== 'guest') return;
+    if (!isValidStartMessage(msg)) return;
+    if (p2p.active && !gameState.isGameOver) return;
+
+    const hostColor = msg.hostColor;
+    const clockConfig = sanitizeClockConfig(msg.clockConfig);
+    const hostName = sanitizeName(msg.hostName || p2p.helloName, 'Hôte');
+    const guestName = p2p.localName;
+    const whiteName = sanitizeName(msg.whiteName, hostColor === 'w' ? hostName : guestName);
+    const blackName = sanitizeName(msg.blackName, hostColor === 'w' ? guestName : hostName);
+
+    p2p.startIssued = true;
+    beginOnlineGame({
+        gameId: String(msg.gameId),
+        hostColor,
+        whiteName,
+        blackName,
+        hostName,
+        guestName,
+        clockConfig
+    });
+}
+
+function beginOnlineGame({ gameId, hostColor, whiteName, blackName, hostName, guestName, clockConfig }) {
+    const localIsHost = p2p.role === 'host';
+    const localName = localIsHost ? hostName : guestName;
+    const remoteName = localIsHost ? guestName : hostName;
+    const localColor = localIsHost ? hostColor : otherColor(hostColor);
+
+    p2p.active = true;
+    p2p.inRoom = true;
+    p2p.connected = Boolean(p2p.connection?.isOpen);
+    p2p.gameId = gameId;
+    p2p.hostColor = hostColor;
+    p2p.localColor = localColor;
+    p2p.remoteColor = otherColor(localColor);
+    p2p.localName = sanitizeName(localName, 'Joueur');
+    p2p.remoteName = sanitizeName(remoteName, 'Adversaire');
+    p2p.hostName = hostName;
+    p2p.guestName = guestName;
+    p2p.whiteName = whiteName;
+    p2p.blackName = blackName;
+    p2p.config = sanitizeClockConfig(clockConfig);
+    p2p.clock = null;
+    p2p.drawLocal = false;
+    p2p.drawRemote = false;
+    p2p.rematchLocal = false;
+    p2p.rematchRemote = false;
+    p2p.lastResult = null;
+    p2p.opponentLeft = false;
+    p2p.disconnectNotified = false;
+
+    closeP2PModal(false);
+    elements.status.overlay.classList.add('hidden');
+    elements.screens.end.classList.add('hidden');
+    elements.screens.menu.style.display = 'none';
+
+    const chatCard = document.getElementById('p2p-chat-card');
+    if (chatCard) chatCard.classList.remove('hidden');
+    clearChatUnread();
+    const chatInput = document.getElementById('p2p-chat-input');
+    if (chatInput) {
+        chatInput.disabled = false;
+        chatInput.value = '';
+    }
+
+    startGame();
+    updateOnlineGameStatus();
+    updateControlsState();
+    playSound('start');
+}
+
+// --- In-game messages -------------------------------------------------------
+
+function handleP2PMessage(event) {
+    const msg = event.detail;
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.v !== P2P_PROTOCOL_VERSION) return;
+
+    switch (msg.type) {
+        case 'hello':
+            handleHelloMessage(msg);
+            break;
+        case 'start':
+            handleStartMessage(msg);
+            break;
+        case 'move':
+            handleMoveMessage(msg);
+            break;
+        case 'gameOver':
+            handleGameOverMessage(msg);
+            break;
+        case 'drawOffer':
+            handleDrawOfferMessage(msg);
+            break;
+        case 'drawAccept':
+            handleDrawAcceptMessage(msg);
+            break;
+        case 'drawDecline':
+            handleDrawDeclineMessage(msg);
+            break;
+        case 'rematchOffer':
+            handleRematchOfferMessage(msg);
+            break;
+        case 'rematchAccept':
+            handleRematchAcceptMessage(msg);
+            break;
+        case 'chat':
+            handleChatMessage(msg);
+            break;
+        case 'leave':
+            handleRemoteLeaveMessage(msg);
+            break;
+        case 'syncRequest':
+            handleSyncRequestMessage(msg);
+            break;
+        case 'syncState':
+            handleSyncStateMessage(msg);
+            break;
+        default:
+            break;
+    }
+}
+
+function handleMoveMessage(msg) {
+    if (!isP2PGameActive() || gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    if (!isValidMoveMessage(msg)) return;
+    if (msg.ply !== gameState.history.length + 1) return;
+    if (game.turn() !== p2p.remoteColor) return;
+
+    // Ignore a move that arrives after the sender's clock already expired.
+    const rem = p2p.clock?.remaining(Date.now());
+    if (rem && !rem.unlimited) {
+        const key = p2p.remoteColor === 'w' ? 'whiteMs' : 'blackMs';
+        if (rem[key] <= 0) {
+            triggerOnlineFlag(p2p.remoteColor);
+            return;
+        }
+    }
+
+    const clock = msg.clock && typeof msg.clock === 'object'
+        ? { whiteMs: msg.clock.whiteMs, blackMs: msg.clock.blackMs }
+        : {};
+    const move = finalizeMove(msg.from, msg.to, msg.promotion || 'q', 'remote', clock);
+    if (move) updateControlsState();
+}
+
+function handleGameOverMessage(msg) {
+    if (!isP2PGameActive() || gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    // Allow a one-ply difference: a flag can be declared while the last move
+    // is still in flight on the reliable channel.
+    if (!Number.isInteger(msg.ply) || Math.abs(msg.ply - gameState.history.length) > 1) return;
+    const winner = ['white', 'black', 'draw'].includes(msg.winner) ? msg.winner : 'draw';
+    const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 60) : 'Partie terminée';
+    endGame(winner, reason, { remote: true });
+}
+
+function handleRemoteLeaveMessage(msg) {
+    p2p.opponentLeft = true;
+    if (p2p.active && !gameState.resultDeclared) {
+        const reason = msg?.reason === 'Abandon' ? 'Abandon de l’adversaire' : 'Adversaire parti';
+        endGame(p2p.localColor, reason, { remote: true });
+    }
+    appendChatLine({ system: true, text: 'Votre adversaire a quitté la partie.' });
+    showToast('Votre adversaire a quitté la partie.', 'info');
+
+    // The peer is gone: tear the transport down without triggering the
+    // "connection lost" path again.
+    const conn = p2p.connection;
+    p2p.connection = null;
+    p2p.connected = false;
+    if (conn) {
+        conn.removeEventListener('open', onP2POpen);
+        conn.removeEventListener('state', onP2PState);
+        conn.removeEventListener('close', onP2PClose);
+        conn.removeEventListener('message', handleP2PMessage);
+        conn.removeEventListener('latency', onP2PLatency);
+        conn.removeEventListener('error', onP2PError);
+        try { conn.reset(); } catch (_) { }
+    }
+
+    updateOnlineGameStatus();
+    updateControlsState();
+    updateRematchUI();
+    setRematchStatus('Votre adversaire a quitté la partie.');
+    const playAgainBtn = document.getElementById('modal-play-again');
+    if (playAgainBtn) playAgainBtn.disabled = true;
+    const quick = document.getElementById('quick-rematch');
+    if (quick) quick.disabled = true;
+}
+
+function handleSyncRequestMessage(msg) {
+    if (!p2p.active || !p2p.connected || msg.gameId !== p2p.gameId) return;
+    const rem = p2p.clock?.remaining(Date.now());
+    if (!rem) return;
+    sendP2P('syncState', {
+        gameId: p2p.gameId,
+        ply: gameState.history.length,
+        fen: game.fen(),
+        turn: rem.turn,
+        whiteMs: rem.whiteMs,
+        blackMs: rem.blackMs
+    });
+}
+
+function handleSyncStateMessage(msg) {
+    if (!p2p.active || msg.gameId !== p2p.gameId) return;
+    if (msg.ply !== gameState.history.length) return;
+    if (!p2p.clock) return;
+    p2p.clock.sync({
+        turn: msg.turn,
+        whiteMs: msg.whiteMs,
+        blackMs: msg.blackMs,
+        running: !gameState.isGameOver
+    }, Date.now());
+    updateTimerDisplay();
+    scheduleOnlineFlagCheck();
+}
+
+// --- Draw, rematch, chat ----------------------------------------------------
+
+function offerDraw() {
+    if (!isP2PGameActive() || gameState.isGameOver) return;
+    if (!p2p.connected) {
+        showToast('Connexion interrompue : impossible de proposer la nulle.', 'error');
+        return;
+    }
+    if (p2p.drawRemote) {
+        acceptDrawOffer();
+        return;
+    }
+    if (p2p.drawLocal) {
+        showToast('Proposition de nulle déjà envoyée.', 'info');
+        return;
+    }
+    p2p.drawLocal = true;
+    sendP2P('drawOffer', { gameId: p2p.gameId });
+    appendChatLine({ system: true, text: 'Vous proposez la nulle.' });
+    showToast('Proposition de nulle envoyée.', 'info');
+    updateControlsState();
+}
+
+function acceptDrawOffer() {
+    if (!isP2PGameActive() || gameState.isGameOver) return;
+    if (!p2p.connected) {
+        p2p.drawRemote = false;
+        updateControlsState();
+        showToast('Connexion interrompue.', 'error');
+        return;
+    }
+    sendP2P('drawAccept', { gameId: p2p.gameId });
+    p2p.drawLocal = true;
+    p2p.drawRemote = true;
+    endGame('draw', 'Accord mutuel');
+}
+
+function declineDrawOffer() {
+    if (!isP2PGameActive()) return;
+    p2p.drawRemote = false;
+    if (p2p.connected) sendP2P('drawDecline', { gameId: p2p.gameId });
+    appendChatLine({ system: true, text: 'Vous refusez la nulle.' });
+    updateControlsState();
+}
+
+function handleDrawOfferMessage(msg) {
+    if (!p2p.active || gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    p2p.drawRemote = true;
+    updateControlsState();
+    appendChatLine({ system: true, text: `${p2p.remoteName} propose la nulle.` });
+    showToast(`${p2p.remoteName} propose la nulle.`, 'info');
+    openP2PModal({
+        title: 'Proposition de nulle',
+        text: 'Votre adversaire propose une partie nulle.',
+        acceptText: 'Accepter',
+        declineText: 'Refuser',
+        onAccept: () => acceptDrawOffer(),
+        onDecline: () => declineDrawOffer()
+    });
+}
+
+function handleDrawAcceptMessage(msg) {
+    if (!p2p.active || gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    closeP2PModal(false);
+    p2p.drawLocal = true;
+    p2p.drawRemote = true;
+    endGame('draw', 'Accord mutuel', { remote: true });
+}
+
+function handleDrawDeclineMessage(msg) {
+    if (!p2p.active || gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    p2p.drawLocal = false;
+    updateControlsState();
+    appendChatLine({ system: true, text: `${p2p.remoteName} refuse la nulle.` });
+    showToast('Votre proposition de nulle a été refusée.', 'info');
+}
+
+function setRematchStatus(text) {
+    const el = document.getElementById('rematch-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('hidden', !text);
+}
+
+function updateRematchUI() {
+    if (!isP2PGameActive() || !gameState.isGameOver) return;
+    const playAgainBtn = document.getElementById('modal-play-again');
+    const quickRematch = document.getElementById('quick-rematch');
+    const waiting = p2p.rematchLocal && !p2p.rematchRemote;
+    const canAccept = p2p.connected && (!waiting);
+
+    if (playAgainBtn) {
+        playAgainBtn.disabled = !canAccept;
+        if (waiting) {
+            playAgainBtn.innerHTML = '<i class="fas fa-hourglass-half"></i> En attente…';
+        } else if (p2p.rematchRemote) {
+            playAgainBtn.innerHTML = '<i class="fas fa-redo"></i> Accepter la revanche';
+        } else {
+            playAgainBtn.innerHTML = '<i class="fas fa-redo"></i> Proposer une revanche';
+        }
+    }
+    if (quickRematch) quickRematch.disabled = !canAccept;
+
+    if (p2p.rematchRemote && !p2p.rematchLocal) {
+        setRematchStatus(`${p2p.remoteName} propose une revanche.`);
+    } else if (waiting) {
+        setRematchStatus('En attente de la réponse de votre adversaire…');
+    } else if (p2p.rematchLocal && p2p.rematchRemote) {
+        setRematchStatus('Lancement de la revanche…');
+    } else if (!p2p.opponentLeft) {
+        setRematchStatus('');
+    }
+}
+
+function requestRematch() {
+    if (!isP2PGameActive() || !gameState.isGameOver) return;
+    if (!p2p.connected) {
+        showToast('Connexion interrompue : impossible de proposer une revanche.', 'error');
+        return;
+    }
+    if (p2p.rematchRemote) {
+        acceptRematch();
+        return;
+    }
+    if (p2p.rematchLocal) {
+        showToast('Demande de revanche déjà envoyée.', 'info');
+        return;
+    }
+    p2p.rematchLocal = true;
+    sendP2P('rematchOffer', { gameId: p2p.gameId });
+    updateRematchUI();
+}
+
+function acceptRematch() {
+    if (!isP2PGameActive() || !gameState.isGameOver || !p2p.connected) return;
+    if (p2p.role === 'host') {
+        p2p.rematchLocal = false;
+        p2p.rematchRemote = false;
+        hostSendStart({ swapColors: true, rematch: true });
+    } else {
+        sendP2P('rematchAccept', { gameId: p2p.gameId });
+        setRematchStatus('Revanche acceptée. Préparation de la partie…');
+    }
+}
+
+function handleRematchOfferMessage(msg) {
+    if (!p2p.active || !p2p.connected || !gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    p2p.rematchRemote = true;
+    if (p2p.rematchLocal) {
+        acceptRematch();
+        return;
+    }
+    updateRematchUI();
+    showToast(`${p2p.remoteName} propose une revanche.`, 'info');
+}
+
+function handleRematchAcceptMessage(msg) {
+    if (p2p.role !== 'host' || !p2p.active || !p2p.connected || !gameState.isGameOver) return;
+    if (msg.gameId !== p2p.gameId) return;
+    p2p.rematchLocal = false;
+    p2p.rematchRemote = false;
+    hostSendStart({ swapColors: true, rematch: true });
+}
+
+function handleChatSubmit(e) {
+    e.preventDefault();
+    const input = document.getElementById('p2p-chat-input');
+    if (!input) return;
+    const text = sanitizeChat(input.value);
+    if (!text) return;
+    if (!p2p.connected) {
+        showToast('Connexion interrompue : message non envoyé.', 'error');
+        return;
+    }
+    if (!sendP2P('chat', { text })) {
+        showToast('Message non envoyé.', 'error');
+        return;
+    }
+    input.value = '';
+    appendChatLine({ mine: true, author: p2p.localName, text });
+}
+
+function handleChatMessage(msg) {
+    const text = sanitizeChat(msg.text);
+    if (!text) return;
+    appendChatLine({ mine: false, author: p2p.remoteName, text });
+    const chatCard = document.getElementById('p2p-chat-card');
+    if (document.hidden || !chatCard || chatCard.classList.contains('hidden')) {
+        bumpChatUnread();
+    }
+}
+
+function appendChatLine({ mine = false, system = false, author = '', text = '' }) {
+    const box = document.getElementById('p2p-chat-messages');
+    if (!box) return;
+    const line = document.createElement('div');
+    line.className = 'chat-line' + (system ? ' system' : (mine ? ' mine' : ''));
+    if (!system && author) {
+        const name = document.createElement('span');
+        name.className = 'chat-author';
+        name.textContent = author;
+        line.appendChild(name);
+    }
+    line.appendChild(document.createTextNode(text));
+    box.appendChild(line);
+    while (box.children.length > 120) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+}
+
+function bumpChatUnread() {
+    const badge = document.getElementById('p2p-chat-unread');
+    if (!badge) return;
+    const n = (parseInt(badge.textContent, 10) || 0) + 1;
+    badge.textContent = String(Math.min(n, 99));
+    badge.classList.remove('hidden');
+}
+
+function clearChatUnread() {
+    const badge = document.getElementById('p2p-chat-unread');
+    if (!badge) return;
+    badge.textContent = '0';
+    badge.classList.add('hidden');
+}
+
+// --- Online clock ticker & flag ---------------------------------------------
+
+function startOnlineTicker() {
+    stopOnlineTicker();
+    if (!isP2PGameActive()) return;
+    p2p.tickHandle = setInterval(() => {
+        if (!isP2PGameActive() || gameState.isGameOver) return;
+        updateTimerDisplay();
+        scheduleOnlineFlagCheck();
+    }, 100);
+    updateTimerDisplay();
+    scheduleOnlineFlagCheck();
+}
+
+function stopOnlineTicker() {
+    if (p2p.tickHandle) {
+        clearInterval(p2p.tickHandle);
+        p2p.tickHandle = null;
+    }
+    clearOnlineFlagTimer();
+}
+
+function clearOnlineFlagTimer() {
+    if (p2p.flagTimer) {
+        clearTimeout(p2p.flagTimer);
+        p2p.flagTimer = null;
+    }
+}
+
+function scheduleOnlineFlagCheck() {
+    clearOnlineFlagTimer();
+    if (!isP2PGameActive() || gameState.isGameOver || !p2p.clock) return;
+    const rem = p2p.clock.remaining(Date.now());
+    if (rem.unlimited || !rem.running) return;
+    const key = rem.turn === 'w' ? 'whiteMs' : 'blackMs';
+    if (rem[key] <= 0) {
+        triggerOnlineFlag(rem.turn);
+        return;
+    }
+    p2p.flagTimer = setTimeout(() => {
+        p2p.flagTimer = null;
+        if (!isP2PGameActive() || gameState.isGameOver || !p2p.clock) return;
+        const current = p2p.clock.remaining(Date.now());
+        if (current.unlimited || !current.running) return;
+        const k = current.turn === 'w' ? 'whiteMs' : 'blackMs';
+        if (current[k] <= 0) triggerOnlineFlag(current.turn);
+    }, rem[key] + 15);
+}
+
+function triggerOnlineFlag(flaggedColor) {
+    if (!isP2PGameActive() || gameState.isGameOver) return;
+    const rem = p2p.clock?.remaining(Date.now());
+    if (rem && !rem.unlimited) {
+        const key = flaggedColor === 'w' ? 'whiteMs' : 'blackMs';
+        // Small grace window to absorb network jitter between peers.
+        if (rem[key] > 250) {
+            scheduleOnlineFlagCheck();
+            return;
+        }
+    }
+    clearOnlineFlagTimer();
+    endGame(otherColor(flaggedColor), 'Temps épuisé');
+}
+
+// --- UI helpers -------------------------------------------------------------
+
+function applyPlayerIdentityUI() {
+    const topAvatar = document.getElementById('top-avatar');
+    const topName = document.getElementById('top-player-name');
+    const topRating = document.getElementById('top-player-rating');
+    const bottomName = document.getElementById('bottom-player-name');
+    const bottomRating = document.getElementById('bottom-player-rating');
+    if (!topName || !bottomName) return;
+
+    if (isP2PGameActive()) {
+        const bottomIsWhite = boardConfig.orientation === 'white';
+        const bottomColor = bottomIsWhite ? 'w' : 'b';
+        if (topAvatar) {
+            topAvatar.classList.remove('has-avatar', 'bot-gotham', 'bot-mittens');
+            topAvatar.innerHTML = '<i class="fas fa-user-secret"></i>';
+        }
+        topName.textContent = bottomIsWhite ? p2p.blackName : p2p.whiteName;
+        bottomName.textContent = bottomColor === 'w' ? p2p.whiteName : p2p.blackName;
+        if (topRating) topRating.textContent = bottomIsWhite ? 'Noirs' : 'Blancs';
+        if (bottomRating) bottomRating.textContent = bottomIsWhite ? 'Blancs' : 'Noirs';
+        return;
+    }
+
+    if (topRating) topRating.textContent = '1200';
+    if (bottomRating) bottomRating.textContent = '1200';
+    if (topAvatar) {
+        topAvatar.classList.remove('has-avatar', 'bot-gotham', 'bot-mittens');
+        topAvatar.innerHTML = '<i class="fas fa-user-secret"></i>';
+    }
+
+    if (gameSettings.mode === 'ai') {
+        bottomName.textContent = 'Vous';
+        applyBotUI();
+    } else if (gameSettings.mode === 'human') {
+        topName.textContent = 'Adversaire';
+        bottomName.textContent = 'Vous';
+    } else if (gameSettings.mode === 'ai-vs-ai') {
+        topName.textContent = 'IA (Noirs)';
+        bottomName.textContent = 'IA (Blancs)';
+    } else {
+        topName.textContent = 'Adversaire';
+        bottomName.textContent = 'Vous';
+    }
+}
+
+function updateOnlineGameStatus() {
+    const bar = document.getElementById('p2p-game-status');
+    const textEl = document.getElementById('p2p-game-status-text');
+    const ping = document.getElementById('p2p-ping');
+    const leaveBtn = document.getElementById('p2p-leave-btn');
+    if (!bar) return;
+
+    const show = isP2PGameActive() || (p2p.inRoom && p2p.connected);
+    bar.classList.toggle('hidden', !show);
+    if (!show) {
+        if (ping) ping.textContent = '';
+        return;
+    }
+
+    bar.classList.toggle('disconnected', !p2p.connected);
+    if (textEl) {
+        if (p2p.active) {
+            if (p2p.connected) {
+                const color = p2p.localColor === 'w' ? 'Blancs' : 'Noirs';
+                textEl.textContent = `${p2p.localName} (${color}) vs ${p2p.remoteName} · ${p2p.config?.label || 'En ligne'}`;
+            } else {
+                textEl.textContent = `Connexion perdue · ${p2p.remoteName}`;
+            }
+        } else {
+            textEl.textContent = p2p.connected ? 'Connecté · préparation de la partie' : 'En ligne · connexion en cours';
+        }
+    }
+    if (ping) {
+        const latency = p2p.connection?.latency;
+        ping.textContent = p2p.connected && Number.isFinite(latency) ? `${latency} ms` : '';
+    }
+    if (leaveBtn) leaveBtn.classList.remove('hidden');
+}
+
+function flipBoard() {
+    boardConfig.orientation = boardConfig.orientation === 'white' ? 'black' : 'white';
+    applyPlayerIdentityUI();
+    renderBoard();
+    updateTimerDisplay();
+    updateCapturedPieces();
+}
+
+function openP2PModal({
+    title = 'Confirmer',
+    text = '',
+    acceptText = 'Confirmer',
+    declineText = 'Annuler',
+    onAccept = null,
+    onDecline = null
+} = {}) {
+    const modal = document.getElementById('p2p-modal');
+    if (!modal) return;
+    const titleEl = document.getElementById('p2p-modal-title');
+    const textEl = document.getElementById('p2p-modal-text');
+    const acceptBtn = document.getElementById('p2p-modal-accept');
+    const declineBtn = document.getElementById('p2p-modal-decline');
+    if (titleEl) titleEl.textContent = title;
+    if (textEl) textEl.textContent = text;
+    if (acceptBtn) acceptBtn.textContent = acceptText;
+    if (declineBtn) {
+        declineBtn.textContent = declineText || 'Annuler';
+        declineBtn.classList.toggle('hidden', !declineText);
+    }
+    p2p.modalHandlers = { onAccept, onDecline };
+    modal.classList.remove('hidden');
+    acceptBtn?.focus();
+}
+
+function closeP2PModal(invokeDecline = false) {
+    const modal = document.getElementById('p2p-modal');
+    const handlers = p2p.modalHandlers;
+    p2p.modalHandlers = null;
+    if (modal) modal.classList.add('hidden');
+    if (invokeDecline && typeof handlers?.onDecline === 'function') {
+        try { handlers.onDecline(); } catch (err) { console.error('[P2P] modal decline', err); }
+    }
+}
+
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    while (container.children.length >= 4) container.removeChild(container.firstChild);
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    const icon = document.createElement('i');
+    icon.className = 'fas ' + (type === 'success' ? 'fa-circle-check' : type === 'error' ? 'fa-triangle-exclamation' : 'fa-circle-info');
+    const span = document.createElement('span');
+    span.textContent = message;
+    toast.append(icon, span);
+    container.appendChild(toast);
+    setTimeout(() => {
+        toast.classList.add('leaving');
+        setTimeout(() => toast.remove(), 280);
+    }, 3400);
+}
+
+async function copyToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return;
+        } catch (_) { /* fall back to execCommand */ }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } finally { ta.remove(); }
+    if (!ok) throw new Error('Copie impossible');
+}
+
+// --- Leaving the session ----------------------------------------------------
+
+function handleP2PLeaveClick() {
+    if (!p2p.active) {
+        resetP2PLobby({ closeConnection: true });
+        elements.screens.menu.style.display = 'flex';
+        return;
+    }
+    if (gameState.isGameOver) {
+        exitOnlineToMenu('left');
+        return;
+    }
+    openP2PModal({
+        title: 'Quitter la partie ?',
+        text: 'La partie en cours sera perdue et votre adversaire sera déclaré vainqueur.',
+        acceptText: 'Quitter',
+        declineText: 'Rester',
+        onAccept: () => exitOnlineToMenu('Abandon')
+    });
+}
+
+function exitOnlineToMenu(reason = 'left') {
+    leaveP2PSession({ silent: true, notify: true, reason });
+    elements.screens.end.classList.add('hidden');
+    elements.status.overlay.classList.add('hidden');
+    elements.screens.menu.style.display = 'flex';
+    updateMenuVisibility();
+    applyBotUI();
+}
+
+function handlePlayAgain() {
+    if (isP2PGameActive()) {
+        requestRematch();
+        return;
+    }
+    elements.screens.end.classList.add('hidden');
+    elements.status.overlay.classList.add('hidden');
+    startGame();
+}
+
+function returnToMenu() {
+    elements.screens.end.classList.add('hidden');
+    elements.status.overlay.classList.add('hidden');
+    const wasOnline = Boolean(p2p.active || p2p.connection);
+    if (wasOnline) leaveP2PSession({ silent: true, notify: true, reason: 'Abandon' });
+    stopOnlineTicker();
+    if (gameState.timerInterval) {
+        clearInterval(gameState.timerInterval);
+        gameState.timerInterval = null;
+    }
+    gameState.isGameOver = true;
+    elements.screens.menu.style.display = 'flex';
+    updateMenuVisibility();
+    updateOnlineGameStatus();
+    applyBotUI();
+}
+
+function leaveP2PSession({ silent = true, notify = false, reason = 'left' } = {}) {
+    const conn = p2p.connection;
+    if (notify && conn?.isOpen) {
+        try {
+            conn.send('leave', { v: P2P_PROTOCOL_VERSION, gameId: p2p.gameId, reason });
+        } catch (_) { /* ignore */ }
+    }
+
+    stopOnlineTicker();
+    if (gameState.timerInterval) {
+        clearInterval(gameState.timerInterval);
+        gameState.timerInterval = null;
+    }
+    closeP2PModal(false);
+
+    // Detach the connection now; close the peer shortly after so the `leave`
+    // frame has a chance to reach the opponent.
+    if (conn) {
+        conn.removeEventListener('open', onP2POpen);
+        conn.removeEventListener('state', onP2PState);
+        conn.removeEventListener('close', onP2PClose);
+        conn.removeEventListener('message', handleP2PMessage);
+        conn.removeEventListener('latency', onP2PLatency);
+        conn.removeEventListener('error', onP2PError);
+        setTimeout(() => {
+            try { conn.reset(); } catch (_) { /* ignore */ }
+        }, 150);
+    }
+
+    p2p.connection = null;
+    p2p.active = false;
+    p2p.connected = false;
+    p2p.inRoom = false;
+    p2p.role = null;
+    p2p.gameId = null;
+    p2p.clock = null;
+    p2p.config = null;
+    p2p.pendingConfig = null;
+    p2p.chosenHostColor = null;
+    p2p.hostColor = null;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.lobbyBusy = false;
+    p2p.drawLocal = false;
+    p2p.drawRemote = false;
+    p2p.rematchLocal = false;
+    p2p.rematchRemote = false;
+    p2p.lastResult = null;
+    p2p.opponentLeft = false;
+    p2p.disconnectNotified = false;
+    p2p.localColor = 'w';
+    p2p.remoteColor = 'b';
+    p2p.localName = 'Joueur';
+    p2p.remoteName = 'Adversaire';
+    p2p.whiteName = 'Blancs';
+    p2p.blackName = 'Noirs';
+
+    // Reset in-game online UI.
+    document.getElementById('p2p-chat-card')?.classList.add('hidden');
+    const messages = document.getElementById('p2p-chat-messages');
+    if (messages) messages.innerHTML = '';
+    clearChatUnread();
+    const chatInput = document.getElementById('p2p-chat-input');
+    if (chatInput) chatInput.value = '';
+    document.getElementById('p2p-game-status')?.classList.add('hidden');
+    const ping = document.getElementById('p2p-ping');
+    if (ping) ping.textContent = '';
+    if (elements.controls.draw) elements.controls.draw.classList.add('hidden');
+
+    resetP2PLobby({ closeConnection: false });
+    if (!silent) showToast('Vous avez quitté la partie en ligne.', 'info');
 }
 
 // Reflect the default bot selection in the UI on load.

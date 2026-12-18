@@ -3,6 +3,7 @@
     "name":  "dfwchess",
     "description":  "Stockfish WASM chess arena and analyzer",
     "scripts":  {
+                    "test":  "node --test scripts/p2p-core.test.mjs scripts/puzzles.test.mjs",
                     "sync:www":  "node scripts/sync-www.js",
                     "cap:sync":  "node scripts/sync-www.js \u0026\u0026 npx cap sync android"
                 },
