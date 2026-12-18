@@ -177,6 +177,18 @@ const p2p = {
 document.addEventListener('DOMContentLoaded', () => {
     initChess();
     initUI();
+    renderBoard();
+    elements.timers.bottom?.classList.add('active-turn');
+    const diffSlider = elements.menu?.difficulty;
+    if (diffSlider) {
+        const syncSliderTrack = () => {
+            const min = Number(diffSlider.min || 0), max = Number(diffSlider.max || 100), val = Number(diffSlider.value || 0);
+            const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+            diffSlider.style.setProperty('--slider-pct', `${pct}%`);
+        };
+        syncSliderTrack();
+        diffSlider.addEventListener('input', syncSliderTrack);
+    }
     initEngine();
     initEvaluator();
     initP2PUI();
@@ -1325,8 +1337,10 @@ function updateProgressBar() {
     const pct = 50 + (Math.max(-max, Math.min(max, score)) / max) * 50;
     elements.progress.white.style.width = `${pct}%`;
     elements.progress.black.style.width = `${100 - pct}%`;
-    elements.progress.score.textContent = (score > 0 ? '+' : '') + score;
-    elements.progress.score.style.opacity = Math.abs(score) > 0.5 ? 1 : 0;
+    const wrap = elements.progress.white.parentElement;
+    if (wrap) wrap.style.setProperty('--white-pct', `${pct}%`);
+    elements.progress.score.textContent = (score > 0 ? '+' : '') + Number(score).toFixed(1);
+    elements.progress.score.style.opacity = 1;
 }
 
 setTimeout(syncDFWChessNativeWidget, 1000);

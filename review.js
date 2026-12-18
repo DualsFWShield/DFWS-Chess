@@ -330,8 +330,8 @@ function getSquaresAttackedBy(fen, attackingColor) {
 }
 
 function clearAnalysisUI() {
-    scoreEl.textContent = "N/A";
-    if (bestMoveEl) bestMoveEl.textContent = "N/A";
+    scoreEl.textContent = "0.0";
+    if (bestMoveEl) bestMoveEl.textContent = "—";
     if (playedMoveInfoEl) playedMoveInfoEl.textContent = "";
     if (whiteProgressEl) whiteProgressEl.style.width = `50%`;
     if (blackProgressEl) blackProgressEl.style.width = `50%`;
@@ -667,13 +667,17 @@ function createBoard_Review() {
                 }
             }
 
-            if (colIndex === 0 || rowIndex === 7) {
-                const label = document.createElement('span');
-                label.className = 'square-label';
-                if (colIndex === 0) label.textContent = `${8 - rowIndex}`;
-                if (rowIndex === 7) label.textContent += files[colIndex];
-                if (colIndex === 0 && rowIndex === 7) label.textContent = `${files[colIndex]}${8 - rowIndex}`;
-                if (label.textContent) square.appendChild(label);
+            if (colIndex === 0) {
+                const rankLabel = document.createElement('span');
+                rankLabel.className = 'cc-coord-rank';
+                rankLabel.textContent = `${8 - rowIndex}`;
+                square.appendChild(rankLabel);
+            }
+            if (rowIndex === 7) {
+                const fileLabel = document.createElement('span');
+                fileLabel.className = 'cc-coord-file';
+                fileLabel.textContent = files[colIndex];
+                square.appendChild(fileLabel);
             }
 
             square.addEventListener('click', handleSquareClick_Review);
@@ -1087,7 +1091,7 @@ function updateAnalysisDisplayForCurrentMove() {
     const pvToShow = analysisResult.pv;
     const classificationOfPrevMove = analysisResult.classification;
 
-    let scoreText = "N/A";
+    let scoreText = "0.0";
     let whitePerc = 50;
     const turn = reviewGame.turn();
 
@@ -1114,6 +1118,13 @@ function updateAnalysisDisplayForCurrentMove() {
     scoreEl.textContent = scoreText;
     if (whiteProgressEl) whiteProgressEl.style.width = `${whitePerc}%`;
     if (blackProgressEl) blackProgressEl.style.width = `${100 - whitePerc}%`;
+    const ccEvalBar = document.getElementById('cc-review-eval-bar');
+    const ccEvalScore = document.getElementById('cc-review-eval-score');
+    if (ccEvalBar) {
+        ccEvalBar.style.setProperty('--white-pct', `${whitePerc}%`);
+        ccEvalBar.classList.toggle('black-winning', whitePerc < 50);
+    }
+    if (ccEvalScore) ccEvalScore.textContent = scoreText;
 
     if (bestMoveEl) {
         if (bestMoveToShow && bestMoveToShow !== '(none)' && bestMoveToShow !== '0000') {
@@ -1131,7 +1142,7 @@ function updateAnalysisDisplayForCurrentMove() {
                 bestMoveEl.textContent = moveObj ? moveObj.san : bestMoveToShow;
             } catch (e) { bestMoveEl.textContent = bestMoveToShow; }
         } else {
-            bestMoveEl.textContent = (evalToShow === null && (analysisResult.pass1_complete || analysisResult.pass2_complete)) ? "..." : "N/A";
+            bestMoveEl.textContent = (evalToShow === null && (analysisResult.pass1_complete || analysisResult.pass2_complete)) ? "..." : "—";
         }
     }
 
@@ -1314,8 +1325,8 @@ function updateAccuracyChartAndStats() {
     // Calcul des moyennes
     const avgWhite = calculateAverageAccuracy_Lichess('w');
     const avgBlack = calculateAverageAccuracy_Lichess('b');
-    if (accuracyWhiteEl) accuracyWhiteEl.textContent = `Blanc : ${avgWhite !== null ? avgWhite.toFixed(1) + '%' : 'N/A'}`;
-    if (accuracyBlackEl) accuracyBlackEl.textContent = `Noir : ${avgBlack !== null ? avgBlack.toFixed(1) + '%' : 'N/A'}`;
+    if (accuracyWhiteEl) accuracyWhiteEl.textContent = avgWhite !== null ? avgWhite.toFixed(1) : '—';
+    if (accuracyBlackEl) accuracyBlackEl.textContent = avgBlack !== null ? avgBlack.toFixed(1) : '—';
 
     // Met à jour le graphique
     accuracyChart.data.labels = labels;
@@ -1358,41 +1369,47 @@ function updateEvalChart() {
 function updateClassificationSummary() {
     if (!classificationSummaryEl) return;
     const counts = { w: {}, b: {} };
-    let labeled = 0;
     for (let i = 0; i < fullGameHistory.length; i++) {
         const cls = moveAnalysisData[i + 1]?.classification;
         const color = fullGameHistory[i].color;
         if (!cls) continue;
-        labeled++;
         counts[color][cls] = (counts[color][cls] || 0) + 1;
     }
-    if (labeled === 0) {
-        classificationSummaryEl.innerHTML = '<div class="classification-empty">Récapitulatif des coups après analyse…</div>';
-        return;
-    }
-    const renderGroup = (color, title) => {
-        const entries = CLASSIFICATION_ORDER.filter(c => counts[color][c] > 0);
-        if (!entries.length) return '';
-        const chips = entries.map(cls => {
-            const active = classificationFilter && classificationFilter.classification === cls && classificationFilter.color === color;
-            return `<button type="button" class="classification-chip${active ? ' active' : ''}" data-cls="${cls}" data-color="${color}" title="Aller au prochain « ${cls} » des ${title.toLowerCase()}" style="${active ? 'border-color:' + CLASSIFICATION_META[cls] : ''}">
-                <span class="dot" style="background:${CLASSIFICATION_META[cls] || '#888'}"></span>${cls} <strong>${counts[color][cls]}</strong>
-            </button>`;
-        }).join('');
-        return `<div class="classification-group"><span class="classification-group-title">${title}</span>${chips}</div>`;
-    };
-    classificationSummaryEl.innerHTML = renderGroup('w', 'Blancs') + renderGroup('b', 'Noirs');
-    classificationSummaryEl.querySelectorAll('.classification-chip').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const cls = btn.dataset.cls;
-            const color = btn.dataset.color;
+    const rowsSpec = [
+        { key: 'Brillant', label: 'Brillant', symbol: '!!', color: '#1baca6' },
+        { key: 'Génial', label: 'Génial', symbol: '!', color: '#5c8bb0' },
+        { key: 'Excellent', label: 'Excellent', symbol: '!', color: '#5c8bb0' },
+        { key: 'Meilleur', label: 'Meilleur', symbol: '★', color: '#81b64c' },
+        { key: 'Bon', label: 'Très bien', symbol: '✓', color: '#96bc4b' },
+        { key: 'Imprécision', label: 'Imprécision', symbol: '?!', color: '#f0c15c' },
+        { key: 'Erreur', label: 'Erreur', symbol: '?', color: '#e58f2a' },
+        { key: 'Manqué', label: 'Manqué', symbol: '✕', color: '#ee6b5b' },
+        { key: 'Gaffe', label: 'Gaffe', symbol: '??', color: '#ca3431' }
+    ];
+    const visibleRows = rowsSpec.filter(r =>
+        ['Excellent', 'Meilleur', 'Bon', 'Erreur', 'Manqué', 'Gaffe'].includes(r.key) ||
+        (counts.w[r.key] || 0) > 0 || (counts.b[r.key] || 0) > 0
+    );
+    classificationSummaryEl.innerHTML = visibleRows.map(r => {
+        const w = counts.w[r.key] || 0;
+        const b = counts.b[r.key] || 0;
+        return `<div class="cc-class-row" data-cls="${r.key}" title="Cliquer pour voir les coups « ${r.label} »">
+            <span class="cc-class-name">${r.label}</span>
+            <span class="cc-class-count" style="color:${r.color}">${w}</span>
+            <span class="cc-class-badge" style="background:${r.color}">${r.symbol}</span>
+            <span class="cc-class-count" style="color:${r.color}">${b}</span>
+        </div>`;
+    }).join('');
+    classificationSummaryEl.querySelectorAll('.cc-class-row').forEach(row => {
+        row.addEventListener('click', () => {
+            const cls = row.dataset.cls;
             const matches = [];
             for (let i = 0; i < fullGameHistory.length; i++) {
-                if (fullGameHistory[i].color === color && moveAnalysisData[i + 1]?.classification === cls) matches.push(i);
+                if (moveAnalysisData[i + 1]?.classification === cls) matches.push(i);
             }
             if (!matches.length) return;
             const next = matches.find(idx => idx > currentMoveIndex);
-            classificationFilter = { classification: cls, color };
+            classificationFilter = { classification: cls, color: null };
             goToMove(next !== undefined ? next : matches[0]);
         });
     });
@@ -1408,15 +1425,15 @@ function initEvalChart() {
     evalChart = new Chart(ctx, {
         type: 'line',
         data: {
-            labels: [],
+            labels: ['Début', 'Fin'],
             datasets: [{
                 label: 'Évaluation (Blancs)',
-                data: [],
-                borderColor: '#4a9eff',
-                backgroundColor: 'rgba(74,158,255,0.18)',
-                borderWidth: 2,
-                fill: 'origin',
-                tension: 0.25,
+                data: [0, 0],
+                borderColor: '#ffffff',
+                backgroundColor: '#e8e6e3',
+                borderWidth: 1.5,
+                fill: 'start',
+                tension: 0.15,
                 pointRadius: 0,
                 pointHoverRadius: 3,
                 spanGaps: true
@@ -1426,6 +1443,7 @@ function initEvalChart() {
             responsive: true,
             maintainAspectRatio: false,
             animation: false,
+            layout: { padding: 0 },
             plugins: {
                 legend: { display: false },
                 tooltip: {
@@ -1442,15 +1460,11 @@ function initEvalChart() {
                 y: {
                     min: -8,
                     max: 8,
-                    ticks: {
-                        color: '#aaa',
-                        stepSize: 4,
-                        callback: (v) => (v > 0 ? `+${v}` : `${v}`)
-                    },
-                    grid: { color: 'rgba(180,180,180,0.13)', drawBorder: false }
+                    display: false,
+                    ticks: { display: false },
+                    grid: { display: false }
                 },
-                x: { display: false, grid: { display: false } },
-                x2: { display: false }
+                x: { display: false, grid: { display: false } }
             },
             interaction: { mode: 'index', intersect: false }
         }
@@ -2767,7 +2781,7 @@ function resetAnalysisState() {
     });
 
     if (moveListEl) buildMoveListUI();
-    if (pgnHeadersDisplayEl) pgnHeadersDisplayEl.textContent = 'N/A';
+    if (pgnHeadersDisplayEl) pgnHeadersDisplayEl.textContent = '';
     statusEl.textContent = "Position initiale.";
     analysisProgressText.textContent = "";
     clearAnalysisUI();
@@ -2775,8 +2789,8 @@ function resetAnalysisState() {
     if (accuracyChart) {
         updateAccuracyChartAndStats();
     }
-    if (accuracyWhiteEl) accuracyWhiteEl.textContent = "Blanc: N/A%";
-    if (accuracyBlackEl) accuracyBlackEl.textContent = "Noir: N/A%";
+    if (accuracyWhiteEl) accuracyWhiteEl.textContent = "—";
+    if (accuracyBlackEl) accuracyBlackEl.textContent = "—";
 
     createBoard_Review();
     updateNavButtons();
@@ -2838,7 +2852,8 @@ function setupUI() {
 // --- Theme Application ---
 function applyTheme() {
     const theme = localStorage.getItem('theme') || 'default';
-    document.body.className = theme;
+    document.body.classList.remove('light-theme', 'dark-theme');
+    document.body.classList.add('review-page', theme);
 }
 
 // --- Online Games Import (Lichess & Chess.com) ---
@@ -3095,7 +3110,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (!loadedFromStorage && !pgnInputArea.value.trim()) {
         console.log("Starting in Analysis Board mode (initial position).");
         resetAnalysisState();
-        statusEl.textContent = "Échiquier d'Analyse. Collez un PGN ou analysez la position initiale.";
+        statusEl.textContent = "Prêt — importez un PGN ou jouez un coup";
         if (moveAnalysisData.length > 0 && moveAnalysisData[0].fen_after) {
             startFullGameAnalysis();
         } else {

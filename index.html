@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="https://ui.dualsfwshield.be/DFWS-Core/css/dfws-core.css" crossorigin="anonymous">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="dfws-adapter.css">
+    <link rel="stylesheet" href="chesscom.css">
 </head>
 
 <body>
@@ -35,17 +36,18 @@
 
     <div class="app-layout">
 
-        <!-- Header / Navigation -->
+        <!-- Header / Navigation (Rail latéral unifié façon chess.com) -->
         <header class="app-header">
-            <div class="brand">
-                <img src="icon.svg" alt="DFWChess" style="width:28px;height:28px;border-radius:7px;">
+            <a href="index.html" class="brand" title="DFWChess — Jouer">
+                <img src="icon.svg" alt="DFWChess" style="width:30px;height:30px;border-radius:7px;">
                 <h1 class="brand-name">DFWChess</h1>
-            </div>
+            </a>
             <nav class="header-nav">
-                <a href="learn.html" class="nav-link" title="Apprendre"><i class="fas fa-graduation-cap"></i> <span
-                        class="nav-text">Apprendre</span></a>
-                <a href="puzzles.html" class="nav-link" title="Puzzles"><i class="fas fa-puzzle-piece"></i> <span
-                        class="nav-text">Puzzles</span></a>
+                <a href="index.html" class="nav-link active" title="Jouer"><i class="fas fa-chess-pawn cc-ico-play"></i> <span class="nav-text">Jouer</span></a>
+                <a href="puzzles.html" class="nav-link" title="Problèmes"><i class="fas fa-puzzle-piece cc-ico-puzzles"></i> <span class="nav-text">Problèmes</span></a>
+                <a href="learn.html" class="nav-link" title="Apprendre"><i class="fas fa-graduation-cap cc-ico-learn"></i> <span class="nav-text">Apprendre</span></a>
+                <a href="review.html" class="nav-link" title="Bilan &amp; Analyse"><i class="fas fa-magnifying-glass-chart cc-ico-review"></i> <span class="nav-text">Bilan</span></a>
+                <span class="cc-rail-spacer"></span>
                 <button id="theme-toggle" class="nav-btn" title="Thème"><i class="fas fa-moon"></i></button>
                 <button id="settings-toggle" class="nav-btn" title="Paramètres"><i class="fas fa-cog"></i></button>
                 <button type="button" id="btn-dfwchess-appearance" class="nav-btn" title="Apparence &amp; Thème DFWS" aria-label="Apparence &amp; Thème DFWS">🎨</button>
@@ -56,6 +58,7 @@
         <!-- Main Content Grid -->
         <main class="game-grid" id="main-interface">
 
+            <div class="play-column">
             <!-- Left Panel: Opponent Info & Game Status (Mobile Top) -->
             <section class="panel opponent-panel">
                 <div class="player-card" id="top-player-card">
@@ -121,7 +124,10 @@
                 </div>
                 <!-- Chat Bubble for Player (mostly for consistency) -->
                 <div id="white-chat-bubble" class="chat-bubble right" style="display: none;"></div>
+            </section>
+            </div>
 
+            <aside class="panel side-column">
                 <div class="game-controls-bar">
                     <button id="flip-button" class="ctrl-btn" title="Tourner l’échiquier"><i class="fas fa-rotate"></i></button>
                     <button id="undo-button" class="ctrl-btn" title="Annuler"><i class="fas fa-undo"></i></button>
@@ -148,7 +154,7 @@
                         <ol id="move-list" class="move-list"></ol>
                     </div>
                 </div>
-            </section>
+            </aside>
         </main>
 
         <!-- New Game / Menu Overlay (Initially visible) -->

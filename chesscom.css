@@ -1,0 +1,1874 @@
+/* ==========================================================================
+   DFWS Chess — Thème & Layout « chess.com » haute fidélité
+   Chargé après styles.css et dfws-adapter.css sur toutes les pages.
+   Palette exacte : #302e2b (fond), #262421 (surfaces), #81b64c (vert CTA),
+   #ebecd0 / #739552 (plateau). Layout 100vh sans scroll sur desktop.
+   ========================================================================== */
+
+:root,
+:root[data-dfws-app="dfwchess"],
+html[data-dfws-app="dfwchess"] {
+    --cc-bg: #302e2b;
+    --cc-rail: #262421;
+    --cc-panel: #262421;
+    --cc-panel-dark: #211f1c;
+    --cc-panel-2: #2c2a27;
+    --cc-hover: #3c3a38;
+    --cc-border: rgba(255, 255, 255, 0.08);
+    --cc-green: #81b64c;
+    --cc-green-hover: #95c95f;
+    --cc-green-3d: #45753c;
+    --cc-green-soft: rgba(129, 182, 76, 0.16);
+    --cc-text: #ffffff;
+    --cc-text-dim: #c3c2c1;
+    --cc-text-muted: #8b8987;
+    --cc-light: #ebecd0;
+    --cc-dark: #739552;
+    --cc-rail-w: 58px;
+    --cc-side-w: 400px;
+
+    /* Surclassement explicite des variables styles.css & dfws-adapter.css */
+    --accent-gold: #81b64c;
+    --accent-gold-hover: #95c95f;
+    --accent-blue: #5c8bb0;
+    --accent-danger: #ca3431;
+    --bg-deep: #302e2b;
+    --bg-panel: #262421;
+    --bg-glass: rgba(255, 255, 255, 0.04);
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2c1;
+    --text-muted: #8b8987;
+    --board-light: #ebecd0;
+    --board-dark: #739552;
+    --highlight-last: rgba(245, 246, 130, 0.8);
+    --highlight-selected: rgba(245, 246, 130, 0.8);
+    --radius-lg: 8px;
+    --radius-md: 6px;
+    --radius-sm: 4px;
+    --primary-color: #81b64c;
+    --primary-color-low: rgba(255, 255, 255, 0.1);
+    --secondary-color: rgba(255, 255, 255, 0.1);
+    --surface-color: #262421;
+    --text-color: #ffffff;
+    --background-color: #302e2b;
+}
+
+body.light-theme,
+:root[data-dfws-app="dfwchess"] body.light-theme {
+    --cc-bg: #e5e3e0;
+    --cc-rail: #dad8d4;
+    --cc-panel: #ffffff;
+    --cc-panel-dark: #f2f1ef;
+    --cc-panel-2: #f5f4f2;
+    --cc-hover: #eae8e5;
+    --cc-border: rgba(0, 0, 0, 0.1);
+    --cc-text: #262421;
+    --cc-text-dim: #4c4a47;
+    --cc-text-muted: #7a7875;
+    --bg-deep: #e5e3e0;
+    --bg-panel: #ffffff;
+    --text-primary: #262421;
+    --text-secondary: #4c4a47;
+    --text-muted: #7a7875;
+}
+
+body,
+:root[data-dfws-app="dfwchess"] body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--cc-bg) !important;
+    color: var(--cc-text) !important;
+    margin: 0;
+    padding: 0;
+}
+
+.app-background {
+    background: var(--cc-bg) !important;
+}
+
+/* ==========================================================================
+   Boutons primaires & secondaires façon chess.com (vert 3D texte blanc)
+   ========================================================================== */
+.btn,
+button.primary-btn,
+button.secondary-btn {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.primary-btn,
+.btn.primary-btn,
+:root[data-dfws-app="dfwchess"] .primary-btn {
+    background: var(--cc-green) !important;
+    background-image: none !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    border: none !important;
+    border-bottom: 4px solid var(--cc-green-3d) !important;
+    border-radius: 8px !important;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28) !important;
+    transition: background 0.12s ease, transform 0.08s ease;
+    cursor: pointer;
+}
+
+.primary-btn:hover:not(:disabled),
+.btn.primary-btn:hover:not(:disabled) {
+    background: var(--cc-green-hover) !important;
+    transform: none !important;
+}
+
+.primary-btn:active:not(:disabled),
+.btn.primary-btn:active:not(:disabled) {
+    transform: translateY(1px) !important;
+    border-bottom-width: 2px !important;
+}
+
+.secondary-btn,
+.btn.secondary-btn,
+:root[data-dfws-app="dfwchess"] .secondary-btn {
+    background: var(--cc-hover) !important;
+    background-image: none !important;
+    color: var(--cc-text) !important;
+    font-weight: 600 !important;
+    border: 1px solid var(--cc-border) !important;
+    border-bottom: 3px solid rgba(0, 0, 0, 0.25) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    cursor: pointer;
+}
+
+.secondary-btn:hover:not(:disabled),
+.btn.secondary-btn:hover:not(:disabled) {
+    background: #494744 !important;
+}
+
+/* ==========================================================================
+   Rail latéral gauche unifié (.app-header & .cc-rail) — présent sur toutes les pages
+   ========================================================================== */
+.cc-rail,
+.app-header {
+    background: var(--cc-rail) !important;
+    border-right: 1px solid var(--cc-border);
+    backdrop-filter: none !important;
+    z-index: 60;
+}
+
+@media (min-width: 1024px) {
+    .app-header,
+    .cc-rail {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: var(--cc-rail-w);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 0 12px;
+        gap: 8px;
+        border-bottom: none;
+    }
+
+    .app-header .brand,
+    .cc-rail .cc-rail-brand {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        padding: 4px 0 10px;
+        border-bottom: 1px solid var(--cc-border);
+        text-decoration: none;
+    }
+
+    .app-header .brand-name {
+        display: none;
+    }
+
+    .app-header .header-nav,
+    .cc-rail-nav,
+    .cc-rail-footer {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        gap: 4px;
+    }
+
+    .app-header .header-nav {
+        flex: 1;
+        justify-content: flex-start;
+        padding-top: 6px;
+    }
+
+    .cc-rail-item,
+    .app-header .nav-link,
+    .app-header .nav-btn {
+        position: relative;
+        width: 44px;
+        height: 42px;
+        padding: 0;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--cc-text-dim);
+        background: transparent;
+        border: none;
+        text-decoration: none;
+        cursor: pointer;
+        font-size: 1.15rem;
+        transition: background 0.14s, color 0.14s;
+    }
+
+    .app-header .nav-text,
+    .cc-rail-label {
+        display: none;
+    }
+
+    .cc-rail-item:hover,
+    .app-header .nav-link:hover,
+    .app-header .nav-btn:hover {
+        background: var(--cc-hover);
+        color: var(--cc-text);
+    }
+
+    .cc-rail-item.active,
+    .app-header .nav-link.active,
+    .app-header .nav-btn.active {
+        background: var(--cc-bg);
+        color: #ffffff;
+    }
+
+    .cc-rail-item.active::before,
+    .app-header .nav-link.active::before {
+        content: '';
+        position: absolute;
+        left: -7px;
+        top: 8px;
+        bottom: 8px;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background: var(--cc-green);
+    }
+
+    .cc-ico-play { color: #81b64c !important; }
+    .cc-ico-puzzles { color: #fa9c1e !important; }
+    .cc-ico-learn { color: #4db3ff !important; }
+    .cc-ico-review { color: #96bc4b !important; }
+    .cc-rail-spacer { flex: 1; }
+}
+
+@media (max-width: 1023px) {
+    .cc-rail,
+    .app-header {
+        position: sticky;
+        top: 0;
+        width: 100%;
+        height: 52px;
+        flex-direction: row;
+        padding: 0 12px;
+        border-right: none;
+        border-bottom: 1px solid var(--cc-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .cc-rail-nav,
+    .cc-rail-footer,
+    .app-header .header-nav {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .cc-rail-spacer { display: none; }
+    .cc-rail-label { display: none; }
+    .cc-rail-item {
+        width: 38px;
+        height: 38px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--cc-text-dim);
+        text-decoration: none;
+        font-size: 1.05rem;
+    }
+    .cc-rail-item.active {
+        background: var(--cc-hover);
+        color: #fff;
+    }
+}
+
+/* ==========================================================================
+   Coordonnées dans les cases (homogènes sur TOUTES les pages)
+   ========================================================================== */
+.square {
+    position: relative;
+}
+
+.square.light {
+    background-color: var(--cc-light) !important;
+}
+
+.square.dark {
+    background-color: var(--cc-dark) !important;
+}
+
+.square .coord-rank,
+.square .cc-coord-rank {
+    position: absolute;
+    top: 4px;
+    left: 6px;
+    font-family: 'Inter', sans-serif;
+    font-size: clamp(13px, 1.75vh, 16px) !important;
+    font-weight: 800 !important;
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+    z-index: 6;
+    opacity: 1 !important;
+}
+
+.square .coord-file,
+.square .cc-coord-file {
+    position: absolute;
+    bottom: 4px;
+    right: 6px;
+    font-family: 'Inter', sans-serif;
+    font-size: clamp(13px, 1.75vh, 16px) !important;
+    font-weight: 800 !important;
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+    z-index: 6;
+    opacity: 1 !important;
+}
+
+.square.light .coord-rank,
+.square.light .coord-file,
+.square.light .cc-coord-rank,
+.square.light .cc-coord-file {
+    color: var(--cc-dark) !important;
+}
+
+.square.dark .coord-rank,
+.square.dark .coord-file,
+.square.dark .cc-coord-rank,
+.square.dark .cc-coord-file {
+    color: var(--cc-light) !important;
+}
+
+.square.last-move::before,
+.square.light.last-move {
+    background-color: #f5f682 !important;
+}
+
+.square.dark.last-move,
+.square.dark.last-move::before {
+    background-color: #b9ca43 !important;
+}
+
+.square.selected::before,
+.square.selected {
+    background-color: rgba(245, 246, 130, 0.85) !important;
+}
+
+.square.highlight::after {
+    width: 24%;
+    height: 24%;
+    background-color: rgba(0, 0, 0, 0.16);
+}
+
+.square.capture::after {
+    border-color: rgba(0, 0, 0, 0.18);
+    width: 86%;
+    height: 86%;
+}
+
+/* ==========================================================================
+   Barre d'évaluation verticale façon chess.com (index.html & review.html)
+   ========================================================================== */
+.cc-board-stage {
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    gap: 10px;
+}
+
+.cc-eval-bar {
+    position: relative;
+    width: 26px;
+    flex: 0 0 26px;
+    background: #403d39;
+    border-radius: 3px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.cc-eval-bar .cc-eval-fill-white {
+    width: 100%;
+    height: var(--white-pct, 50%);
+    background: #ffffff;
+    transition: height 0.3s ease;
+}
+
+.cc-eval-bar .cc-eval-score {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 4px;
+    text-align: center;
+    font-family: 'Inter', sans-serif;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: -0.3px;
+    color: #262421;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.cc-eval-bar.black-winning .cc-eval-score {
+    bottom: auto;
+    top: 4px;
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   PAGE JEU / ACCUEIL (index.html) — 100vh sans scroll, plateau géant
+   ========================================================================== */
+@media (min-width: 1024px) {
+    body:not(.review-page):not(.puzzle-page):not(.learn-page) {
+        height: 100vh;
+        overflow: hidden;
+    }
+
+    .app-layout {
+        max-width: none !important;
+        width: 100vw;
+        height: 100vh;
+        padding-left: var(--cc-rail-w);
+        margin: 0;
+        flex-direction: row;
+    }
+
+    .game-grid {
+        flex: 1;
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) var(--cc-side-w) !important;
+        grid-template-rows: 1fr !important;
+        align-items: center;
+        justify-items: center;
+        gap: 18px;
+        padding: 10px 18px 10px 16px !important;
+        height: 100vh;
+        max-width: none !important;
+        margin: 0 !important;
+        overflow: hidden !important;
+        background: var(--cc-bg);
+    }
+
+    .play-column {
+        order: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 100%;
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* Taille du plateau : ~86% de la hauteur viewport avec ~10px de respiration haut/bas */
+    .play-column {
+        --cc-board-size: min(calc(100vh - 122px), calc(100vw - var(--cc-rail-w) - var(--cc-side-w) - 100px));
+    }
+
+    .play-column .opponent-panel,
+    .play-column .player-panel {
+        width: calc(var(--cc-board-size) + 36px);
+        max-width: 100%;
+        padding-left: 36px; /* aligné sur le plateau, après la barre d'éval */
+    }
+
+    .play-column .board-panel {
+        width: calc(var(--cc-board-size) + 36px);
+        max-width: 100%;
+        display: flex;
+        justify-content: center;
+    }
+
+    .play-column .board-container {
+        width: 100% !important;
+        max-width: none !important;
+        aspect-ratio: auto !important;
+        display: flex;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .play-column #progress-bar-wrapper.progress-wrapper {
+        position: relative !important;
+        width: 26px !important;
+        height: var(--cc-board-size) !important;
+        flex: 0 0 26px !important;
+        margin: 0 !important;
+        background: #403d39 !important;
+        border-radius: 3px !important;
+        overflow: hidden;
+        display: flex !important;
+        flex-direction: column-reverse !important;
+    }
+
+    .play-column #progress-bar-wrapper #white-progress {
+        width: 100% !important;
+        height: var(--white-pct, 50%) !important;
+        background: #ffffff !important;
+        transition: height 0.3s ease;
+    }
+
+    .play-column #progress-bar-wrapper #black-progress {
+        width: 100% !important;
+        flex: 1 1 auto !important;
+        height: auto !important;
+        background: #403d39 !important;
+    }
+
+    .play-column #progress-bar-wrapper .score-pill {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 4px;
+        top: auto;
+        transform: none;
+        background: transparent !important;
+        border: none !important;
+        padding: 0;
+        text-align: center;
+        font-size: 10px;
+        font-weight: 800;
+        color: #262421;
+        opacity: 1 !important;
+        z-index: 3;
+    }
+
+    .play-column .chess-board {
+        width: var(--cc-board-size) !important;
+        height: var(--cc-board-size) !important;
+        flex: 0 0 var(--cc-board-size);
+        border-radius: 3px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35) !important;
+    }
+
+    .side-column {
+        order: 2;
+        width: 100%;
+        height: calc(100vh - 20px);
+        max-height: calc(100vh - 20px);
+        background: var(--cc-panel);
+        border: 1px solid var(--cc-border);
+        border-radius: 6px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        overflow: hidden;
+    }
+
+    /* Menu « Nouvelle Partie » ancré dans la colonne de droite — plateau 100% visible ! */
+    #main-menu-overlay.fullscreen-menu {
+        position: fixed !important;
+        top: 10px !important;
+        right: 18px !important;
+        bottom: 10px !important;
+        left: auto !important;
+        width: var(--cc-side-w) !important;
+        height: calc(100vh - 20px) !important;
+        background: transparent !important;
+        backdrop-filter: none !important;
+        padding: 0 !important;
+        display: flex !important;
+        align-items: stretch !important;
+        justify-content: stretch !important;
+        z-index: 45 !important;
+        pointer-events: auto;
+    }
+
+    #main-menu-overlay.fullscreen-menu.hidden {
+        display: none !important;
+    }
+
+    #main-menu-overlay .menu-content {
+        width: 100% !important;
+        max-width: none !important;
+        height: 100% !important;
+        max-height: none !important;
+        border-radius: 6px !important;
+        background: var(--cc-panel) !important;
+        border: 1px solid var(--cc-border) !important;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4) !important;
+        padding: 16px 18px !important;
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+    }
+}
+
+/* ---------- Cartes joueurs & horloges style chess.com ---------- */
+.player-card {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 4px !important;
+    padding: 2px 0 !important;
+    backdrop-filter: none !important;
+    gap: 10px !important;
+    min-height: 40px;
+}
+
+.avatar-container {
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 5px !important;
+    background: #3d3b38 !important;
+    color: var(--cc-text-dim) !important;
+    font-size: 1.05rem !important;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.name-row {
+    justify-content: flex-start !important;
+    gap: 6px;
+    align-items: center !important;
+}
+
+.player-name {
+    font-weight: 700 !important;
+    font-size: 0.94rem !important;
+    color: var(--cc-text) !important;
+}
+
+.player-rating {
+    font-size: 0.84rem !important;
+    color: var(--cc-text-muted) !important;
+    font-weight: 500 !important;
+}
+
+.captured-pieces {
+    height: 14px !important;
+    margin-top: 1px !important;
+}
+
+.captured-pieces img {
+    width: 14px !important;
+    height: 14px !important;
+}
+
+.timer {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px;
+    background: var(--cc-panel) !important;
+    color: var(--cc-text-dim) !important;
+    border-radius: 4px !important;
+    padding: 7px 14px !important;
+    font-family: 'Inter', sans-serif !important;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.15rem !important;
+    font-weight: 700 !important;
+    min-width: 108px;
+    text-align: right;
+    letter-spacing: 0.2px;
+}
+
+.timer::before {
+    font-family: "Font Awesome 6 Free";
+    font-weight: 400;
+    content: "\f017";
+    font-size: 0.95rem;
+    opacity: 0.72;
+}
+
+.timer.active-turn {
+    background: #ffffff !important;
+    color: #262421 !important;
+}
+
+.timer.low {
+    background: #b3342e !important;
+    color: #ffffff !important;
+    animation: none !important;
+}
+
+/* ---------- Menu Nouvelle Partie (colonne droite) ---------- */
+.menu-title {
+    font-size: 1.25rem !important;
+    font-weight: 800 !important;
+    color: var(--cc-text) !important;
+    text-align: center !important;
+    margin: 0 0 12px !important;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--cc-border);
+}
+
+.menu-section {
+    margin-bottom: 12px !important;
+}
+
+.menu-section h3 {
+    font-size: 0.72rem !important;
+    font-weight: 700 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cc-text-muted) !important;
+    margin-bottom: 6px !important;
+}
+
+.mode-card {
+    background: var(--cc-panel-2) !important;
+    border: 1px solid var(--cc-border) !important;
+    border-radius: 6px !important;
+    padding: 10px 6px !important;
+    color: var(--cc-text-dim) !important;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.mode-card:hover {
+    background: var(--cc-hover) !important;
+    color: #ffffff !important;
+}
+
+.mode-option input:checked + .mode-card {
+    background: var(--cc-green-soft) !important;
+    border-color: var(--cc-green) !important;
+    color: #ffffff !important;
+}
+
+.mode-option input:checked + .mode-card i {
+    color: var(--cc-green) !important;
+}
+
+.mode-badge,
+.p2p-beta {
+    background: var(--cc-green) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+}
+
+.bot-card {
+    background: var(--cc-panel-2) !important;
+    border: 1px solid var(--cc-border) !important;
+    border-radius: 6px !important;
+    color: var(--cc-text-dim) !important;
+    padding: 8px 6px !important;
+}
+
+.bot-option input:checked + .bot-card {
+    border-color: var(--cc-green) !important;
+    background: var(--cc-green-soft) !important;
+    color: #ffffff !important;
+}
+
+.time-selector {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px !important;
+}
+
+.time-btn {
+    background: var(--cc-panel-2) !important;
+    border: 1px solid var(--cc-border) !important;
+    border-radius: 6px !important;
+    color: var(--cc-text-dim) !important;
+    padding: 8px 4px !important;
+    font-size: 0.82rem !important;
+    font-weight: 600 !important;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.time-btn:hover {
+    background: var(--cc-hover) !important;
+    color: #ffffff !important;
+}
+
+/* Fix contraste critique sur bouton de cadence actif (ex. 10+0) + suppression pill DFWS verte pétrole */
+.time-selector .dfws-sliding-pill {
+    display: none !important;
+}
+
+.time-btn.active,
+:root[data-dfws-app="dfwchess"] .time-btn.active,
+:root[data-dfws-app="dfwchess"] .time-selector.has-sliding-pill .time-btn.active {
+    background: var(--cc-green-soft) !important;
+    border: 1px solid var(--cc-green) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+}
+
+.slider,
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--cc-green) 0%, var(--cc-green) var(--slider-pct, 42%), #403d39 var(--slider-pct, 42%), #403d39 100%) !important;
+    accent-color: var(--cc-green) !important;
+    outline: none;
+}
+
+#difficulty-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--cc-green) !important;
+    border: 2px solid #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+}
+
+.menu-section {
+    margin-bottom: 16px !important;
+}
+
+.btn-large {
+    width: 100%;
+    padding: 15px 16px !important;
+    font-size: 1.1rem !important;
+    margin-top: auto !important;
+}
+
+.menu-footer {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--cc-border);
+}
+
+.menu-footer .secondary-btn {
+    width: 100%;
+    padding: 10px 14px !important;
+    font-size: 0.9rem !important;
+}
+
+/* ---------- Contrôles & Historique en partie ---------- */
+.game-controls-bar {
+    display: flex;
+    gap: 6px;
+    padding: 0 !important;
+    justify-content: space-between;
+}
+
+.ctrl-btn {
+    flex: 1;
+    height: 40px !important;
+    background: var(--cc-hover) !important;
+    color: var(--cc-text-dim) !important;
+    border: none !important;
+    border-radius: 6px !important;
+    cursor: pointer;
+}
+
+.ctrl-btn:hover:not(:disabled) {
+    background: #4b4946 !important;
+    color: #ffffff !important;
+    transform: none !important;
+}
+
+.move-history-card {
+    background: var(--cc-panel-dark) !important;
+    border: 1px solid var(--cc-border) !important;
+    border-radius: 6px !important;
+    flex: 1 1 auto !important;
+    max-height: none !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.move-history-card h3 {
+    color: var(--cc-text-muted) !important;
+    font-size: 0.74rem !important;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 10px 12px !important;
+    border-bottom: 1px solid var(--cc-border);
+    margin: 0;
+}
+
+.move-list-scroll {
+    flex: 1;
+    overflow-y: auto;
+}
+
+.move-list {
+    font-family: 'Inter', sans-serif !important;
+    font-size: 0.88rem !important;
+    font-weight: 600 !important;
+}
+
+.move-list li:nth-child(even) {
+    background: rgba(255, 255, 255, 0.03) !important;
+}
+
+/* ==========================================================================
+   PAGE ANALYSE / BILAN (review.html) — Clone fidèle chess.com Bilan
+   ========================================================================== */
+body.review-page {
+    background: var(--cc-bg) !important;
+    color: var(--cc-text) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+@media (min-width: 1024px) {
+    body.review-page {
+        height: 100vh !important;
+        overflow: hidden !important;
+    }
+}
+
+.cc-review-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--cc-side-w);
+    align-items: center;
+    justify-items: center;
+    gap: 18px;
+    padding: 10px 18px 10px calc(var(--cc-rail-w) + 16px);
+    height: 100vh;
+    width: 100vw;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.cc-review-board-col {
+    --cc-board-size: min(calc(100vh - 104px), calc(100vw - var(--cc-rail-w) - var(--cc-side-w) - 100px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+}
+
+.cc-player-bar {
+    width: calc(var(--cc-board-size) + 36px);
+    max-width: 100%;
+    padding-left: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    height: 36px;
+    box-sizing: border-box;
+}
+
+.cc-player-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.cc-player-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    background: #3d3b38;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.cc-player-avatar.white {
+    background: #e5e5e3;
+    color: #262421;
+}
+
+.cc-player-name {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cc-player-elo {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--cc-text-muted);
+    margin-left: 4px;
+}
+
+.cc-player-clock {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #262421;
+    color: #c3c2c1;
+    font-variant-numeric: tabular-nums;
+    font-size: 1rem;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 4px;
+    min-width: 82px;
+    justify-content: space-between;
+}
+
+.cc-player-clock.active {
+    background: #ffffff;
+    color: #262421;
+}
+
+.cc-review-board-row {
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    gap: 10px;
+    width: calc(var(--cc-board-size) + 36px);
+    max-width: 100%;
+}
+
+.cc-review-board-row .cc-eval-bar {
+    height: var(--cc-board-size);
+}
+
+body.review-page .board-wrapper {
+    position: relative;
+    width: var(--cc-board-size) !important;
+    height: var(--cc-board-size) !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border-radius: 3px !important;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35) !important;
+    overflow: hidden;
+    flex: 0 0 var(--cc-board-size);
+}
+
+body.review-page #chessboard {
+    width: 100% !important;
+    height: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(8, 1fr) !important;
+    grid-template-rows: repeat(8, 1fr) !important;
+    border: none !important;
+}
+
+body.review-page #board-overlay {
+    position: absolute;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    pointer-events: none;
+    z-index: 15;
+}
+
+/* Panneau Bilan à droite */
+.cc-bilan-panel {
+    width: 100%;
+    height: calc(100vh - 20px);
+    background: var(--cc-panel);
+    border: 1px solid var(--cc-border);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+.cc-bilan-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    background: var(--cc-panel-dark);
+    border-bottom: 1px solid var(--cc-border);
+    gap: 8px;
+}
+
+.cc-bilan-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 1rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0;
+}
+
+.cc-bilan-star {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--cc-green);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+}
+
+.cc-bilan-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cc-icon-btn {
+    background: transparent;
+    border: none;
+    color: var(--cc-text-dim);
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 0.92rem;
+    transition: background 0.14s, color 0.14s;
+}
+
+.cc-icon-btn:hover {
+    background: var(--cc-hover);
+    color: #ffffff;
+}
+
+.cc-import-pill {
+    background: var(--cc-hover);
+    border: 1px solid var(--cc-border);
+    color: #ffffff;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cc-import-pill:hover {
+    background: #4b4946;
+}
+
+/* Coach + Bulle blanche façon chess.com (buste détouré ~72px) */
+.cc-coach-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    padding: 10px 14px 8px;
+}
+
+.cc-coach-avatar {
+    width: 72px;
+    height: 72px;
+    border-radius: 0;
+    background: transparent;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    flex-shrink: 0;
+    border: none;
+    overflow: visible;
+}
+
+.cc-coach-avatar svg {
+    width: 72px;
+    height: 72px;
+    display: block;
+}
+
+.cc-coach-bubble {
+    position: relative;
+    flex: 1;
+    background: #f4f3f1;
+    color: #262421;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 0.84rem;
+    line-height: 1.38;
+    font-weight: 500;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.cc-coach-bubble::before {
+    content: '';
+    position: absolute;
+    left: -6px;
+    top: 14px;
+    width: 10px;
+    height: 10px;
+    background: #f4f3f1;
+    transform: rotate(45deg);
+}
+
+.cc-coach-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 3px;
+}
+
+.cc-coach-move-title {
+    font-weight: 800;
+    color: #1f1e1c;
+    font-size: 0.86rem;
+}
+
+.cc-coach-eval-pill {
+    background: #e2e0dc;
+    color: #262421;
+    font-weight: 800;
+    font-size: 0.75rem;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+}
+
+#move-commentary {
+    color: #3a3835 !important;
+    font-size: 0.82rem !important;
+    font-family: 'Inter', sans-serif !important;
+}
+
+/* Onglets Bilan / Coups */
+.cc-bilan-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--cc-panel-dark);
+    border-top: 1px solid var(--cc-border);
+    border-bottom: 1px solid var(--cc-border);
+}
+
+.cc-bilan-tab {
+    background: transparent;
+    border: none;
+    color: var(--cc-text-muted);
+    padding: 9px 10px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color 0.14s, border-color 0.14s;
+}
+
+.cc-bilan-tab:hover {
+    color: #ffffff;
+}
+
+.cc-bilan-tab.active {
+    color: #ffffff;
+    border-bottom-color: var(--cc-green);
+}
+
+/* Mini graphe d'évaluation compact bicolore façon chess.com */
+.cc-eval-chart-box {
+    height: 68px;
+    margin: 6px 14px 6px;
+    background: linear-gradient(to bottom, #403d39 0%, #403d39 49%, rgba(0, 0, 0, 0.28) 49%, rgba(0, 0, 0, 0.28) 51%, #e8e6e3 51%, #e8e6e3 100%);
+    border-radius: 4px;
+    overflow: hidden;
+    position: relative;
+}
+
+.cc-eval-chart-box canvas {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+/* Corps scrollable du panneau Bilan */
+.cc-bilan-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cc-bilan-view.hidden {
+    display: none !important;
+}
+
+/* Vue Résumé : Joueurs, Précision, Tableau Classifications */
+.cc-summary-grid {
+    display: grid;
+    grid-template-columns: 1fr 96px 96px;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 4px;
+    border-bottom: 1px solid var(--cc-border);
+}
+
+.cc-summary-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--cc-text-dim);
+}
+
+.cc-acc-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    border-radius: 5px;
+    font-weight: 800;
+    font-size: 0.94rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cc-acc-pill.white {
+    background: #ffffff;
+    color: #262421;
+}
+
+.cc-acc-pill.black {
+    background: #383633;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.cc-player-col-head {
+    text-align: center;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--cc-text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Tableau des classifications façon chess.com */
+.cc-class-table {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--cc-border);
+}
+
+.cc-class-row {
+    display: grid;
+    grid-template-columns: 1fr 68px 34px 68px;
+    align-items: center;
+    padding: 6px 4px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+
+.cc-class-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.cc-class-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--cc-text-dim);
+}
+
+.cc-class-count {
+    text-align: center;
+    font-size: 0.88rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.cc-class-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto;
+    font-size: 0.7rem;
+    font-weight: 900;
+    color: #ffffff;
+}
+
+/* Liste des coups (vue Pas à pas) */
+body.review-page #review-move-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex: 1;
+    overflow-y: auto;
+    font-family: 'Inter', sans-serif !important;
+    font-size: 0.86rem !important;
+    font-weight: 600 !important;
+}
+
+body.review-page #review-move-list li {
+    display: grid;
+    grid-template-columns: 34px 1fr 1fr;
+    align-items: center;
+    padding: 5px 8px;
+    border-radius: 4px;
+    border-bottom: none !important;
+    cursor: pointer;
+    color: var(--cc-text);
+}
+
+body.review-page #review-move-list li:nth-child(odd) {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+body.review-page #review-move-list li:hover {
+    background: var(--cc-hover);
+}
+
+body.review-page #review-move-list li.current-move {
+    background: var(--cc-green-soft);
+    outline: 1px solid var(--cc-green);
+}
+
+body.review-page .move-number {
+    color: var(--cc-text-muted);
+    font-weight: 500;
+    font-size: 0.8rem;
+}
+
+/* Pied du panneau Bilan : CTA vert + barre de lecture |< < ▶ > >| */
+.cc-bilan-footer {
+    padding: 10px 14px 12px;
+    background: var(--cc-panel-dark);
+    border-top: 1px solid var(--cc-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cc-bilan-cta {
+    width: 100%;
+    padding: 12px 16px !important;
+    font-size: 1rem !important;
+}
+
+.cc-bilan-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+}
+
+.cc-bilan-nav button {
+    background: var(--cc-hover) !important;
+    border: none !important;
+    border-bottom: 3px solid rgba(0, 0, 0, 0.28) !important;
+    border-radius: 6px !important;
+    color: var(--cc-text) !important;
+    height: 38px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.cc-bilan-nav button:hover {
+    background: #4b4946 !important;
+}
+
+.cc-bilan-status-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.76rem;
+    color: var(--cc-text-muted);
+    padding: 0 2px;
+}
+
+.cc-bilan-status-line #review-status {
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    color: var(--cc-text-dim) !important;
+    font-weight: 500 !important;
+    margin: 0 !important;
+}
+
+.cc-bilan-status-line #review-best-move {
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: var(--cc-text-muted);
+}
+
+.cc-bilan-status-line #review-best-move span {
+    background: var(--cc-hover);
+    color: #ffffff;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 700;
+}
+
+/* Ruban de progression des puzzles (puzzles.html) */
+.cc-puzzle-ribbon-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cc-text-muted);
+    margin-bottom: 8px;
+}
+
+.cc-puzzle-ribbon {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+}
+
+.cc-puzzle-dot {
+    height: 30px;
+    border-radius: 6px;
+    background: var(--cc-panel-2);
+    border: 1px solid var(--cc-border);
+    color: var(--cc-text-dim);
+    font-size: 0.8rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+}
+
+.cc-puzzle-dot:hover {
+    background: var(--cc-hover);
+    color: #ffffff;
+}
+
+.cc-puzzle-dot.current {
+    border-color: var(--cc-green);
+    background: var(--cc-green-soft);
+    color: #ffffff;
+}
+
+.cc-puzzle-dot.solved {
+    background: var(--cc-green);
+    border-color: var(--cc-green);
+    color: #ffffff;
+}
+
+/* Modale d'import PGN / Lichess / Chess.com (hors du flux principal) */
+.cc-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.68);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 200;
+    padding: 16px;
+}
+
+.cc-modal-backdrop.hidden {
+    display: none !important;
+}
+
+.cc-modal-card {
+    background: var(--cc-panel);
+    border: 1px solid var(--cc-border);
+    border-radius: 10px;
+    width: 100%;
+    max-width: 560px;
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: 18px 20px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.cc-modal-card h3 {
+    margin: 0 0 12px;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.cc-modal-card textarea,
+.cc-modal-card input[type="text"],
+.cc-modal-card input[type="date"] {
+    width: 100%;
+    background: var(--cc-panel-dark) !important;
+    border: 1px solid var(--cc-border) !important;
+    color: #ffffff !important;
+    border-radius: 6px !important;
+    padding: 9px 10px !important;
+    font-family: 'Inter', sans-serif !important;
+    font-size: 0.88rem !important;
+}
+
+/* ==========================================================================
+   PAGE PUZZLES (puzzles.html) — 100vh, grand plateau ~85% vh, panneau droit plein
+   ========================================================================== */
+body.puzzle-page {
+    background: var(--cc-bg) !important;
+    color: var(--cc-text) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+@media (min-width: 1024px) {
+    body.puzzle-page {
+        height: 100vh !important;
+        overflow: hidden !important;
+    }
+
+    body.puzzle-page .puzzle-container {
+        max-width: none !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        padding: 10px 18px 10px calc(var(--cc-rail-w) + 16px) !important;
+        margin: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        box-sizing: border-box;
+    }
+
+    body.puzzle-page .puzzle-header {
+        display: none !important;
+    }
+
+    body.puzzle-page .puzzle-layout {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) var(--cc-side-w) !important;
+        align-items: center !important;
+        justify-items: center !important;
+        gap: 18px !important;
+        width: 100% !important;
+        height: 100% !important;
+    }
+
+    body.puzzle-page .puzzle-board-area {
+        --cc-board-size: min(calc(100vh - 64px), calc(100vw - var(--cc-rail-w) - var(--cc-side-w) - 72px));
+        display: flex !important;
+        flex-direction: column;
+        align-items: center !important;
+        justify-content: center !important;
+        width: 100%;
+        height: 100%;
+    }
+
+    body.puzzle-page .board-wrapper {
+        width: var(--cc-board-size) !important;
+        height: var(--cc-board-size) !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: transparent !important;
+    }
+
+    body.puzzle-page #chessboard {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: none !important;
+        max-height: none !important;
+        border: none !important;
+        border-radius: 3px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35) !important;
+    }
+
+    body.puzzle-page .puzzle-side {
+        width: 100% !important;
+        height: calc(100vh - 20px) !important;
+        background: var(--cc-panel) !important;
+        border: 1px solid var(--cc-border) !important;
+        border-radius: 6px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 0 !important;
+        overflow: hidden !important;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    body.puzzle-page .puzzle-side .panel {
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 1px solid var(--cc-border) !important;
+        border-radius: 0 !important;
+        padding: 14px 16px !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+    }
+
+    body.puzzle-page .puzzle-side .panel:last-child {
+        border-bottom: none !important;
+        margin-top: auto !important;
+        background: var(--cc-panel-dark) !important;
+    }
+}
+
+.cc-puzzle-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 16px;
+    background: var(--cc-panel-dark);
+    border-bottom: 1px solid var(--cc-border);
+}
+
+.cc-puzzle-panel-head h1 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cc-puzzle-panel-head i {
+    color: #fa9c1e;
+}
+
+body.puzzle-page .puzzle-title {
+    color: #ffffff !important;
+    font-weight: 800 !important;
+    font-size: 1.15rem !important;
+    margin: 4px 0 8px !important;
+}
+
+body.puzzle-page .puzzle-badge {
+    background: rgba(250, 156, 30, 0.16) !important;
+    color: #fa9c1e !important;
+    font-weight: 700 !important;
+}
+
+body.puzzle-page .theme-chip {
+    background: var(--cc-panel-2) !important;
+    border: 1px solid var(--cc-border) !important;
+    color: var(--cc-text-dim) !important;
+    font-weight: 600 !important;
+    padding: 5px 10px !important;
+    border-radius: 6px !important;
+}
+
+body.puzzle-page .theme-chip.active {
+    background: var(--cc-green) !important;
+    border-color: var(--cc-green) !important;
+    color: #ffffff !important;
+}
+
+body.puzzle-page .puzzle-controls {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px !important;
+    margin-top: 12px !important;
+}
+
+body.puzzle-page #puzzle-next-btn {
+    grid-column: 1 / -1;
+    padding: 12px 16px !important;
+    font-size: 1rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px;
+    text-align: center !important;
+}
+
+body.puzzle-page .stat-value {
+    color: var(--cc-green) !important;
+    font-weight: 800 !important;
+    font-size: 1.4rem !important;
+}
+
+/* ==========================================================================
+   PAGE APPRENDRE (learn.html) — Cohérent avec le rail et la palette
+   ========================================================================== */
+body.learn-page {
+    background: var(--cc-bg) !important;
+    color: var(--cc-text) !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+@media (min-width: 1024px) {
+    body.learn-page .learn-container {
+        padding-left: calc(var(--cc-rail-w) + 20px);
+        max-width: 1380px;
+    }
+}
+
+body.learn-page .lesson-content-box {
+    background: var(--cc-panel) !important;
+    border: 1px solid var(--cc-border) !important;
+    box-shadow: none !important;
+}
+
+body.learn-page .lesson-content-box h2,
+body.learn-page .learn-header h1 {
+    color: #ffffff !important;
+    font-weight: 800 !important;
+}
+
+body.learn-page #lesson-objective {
+    background: var(--cc-green-soft) !important;
+    border-left-color: var(--cc-green) !important;
+}
+
+body.learn-page #chessboard {
+    border: none !important;
+    border-radius: 3px !important;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* ==========================================================================
+   Responsive Mobile & Tablette (< 1024px)
+   ========================================================================== */
+@media (max-width: 1023px) {
+    body:not(.review-page):not(.puzzle-page):not(.learn-page) {
+        overflow-y: auto;
+        height: auto;
+    }
+
+    .game-grid {
+        grid-template-columns: 1fr !important;
+        padding: 10px !important;
+    }
+
+    .cc-review-shell {
+        grid-template-columns: 1fr;
+        height: auto;
+        padding: 10px;
+        overflow: visible;
+    }
+
+    .cc-review-board-col {
+        --cc-board-size: min(92vw, 560px);
+        height: auto;
+    }
+
+    .cc-bilan-panel {
+        height: auto;
+    }
+}

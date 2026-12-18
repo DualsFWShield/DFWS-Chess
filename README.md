@@ -90,6 +90,10 @@ Limites : la connexion utilise des serveurs STUN publics (Google/Cloudflare) pou
 
 Les helpers purs (codec de signalisation, horloge en ligne, validation des messages) vivent dans `p2p-core.js` et sont couverts par des tests Node.
 
+## 🎨 Interface (thème chess.com)
+
+La feuille `chesscom.css` (chargée après `styles.css`) applique une palette olive/sombre inspirée de chess.com : barre latérale de navigation sur desktop, plateau `#ebecd0`/`#739552`, cartes joueurs et horloges contrastées, boutons verts, menu « Nouvelle partie » en carte sombre, et pour l’analyse une disposition « Bilan » (plateau à gauche, historique et contrôles à droite, précision/évaluation sous le plateau). Le thème clair (`body.light-theme`) reste disponible.
+
 ## ⏱️ Cadences et confort de jeu
 
 - **Presets avec incrément** : 1+0, 1+1, 2+1, 3+0, 3+2, 5+3, 10+0, 10+5, 15+10, illimité et personnalisé (minutes + incrément). Les mêmes clés sont utilisées hors ligne et dans le lobby en ligne (`TIME_PRESETS` dans `p2p-core.js`).

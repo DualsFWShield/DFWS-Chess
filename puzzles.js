@@ -168,6 +168,19 @@ function renderBoard() {
                 square.appendChild(pieceEl);
             }
 
+            if (c === 0) {
+                const rankLabel = document.createElement('span');
+                rankLabel.className = 'cc-coord-rank';
+                rankLabel.textContent = `${8 - r}`;
+                square.appendChild(rankLabel);
+            }
+            if (r === 7) {
+                const fileLabel = document.createElement('span');
+                fileLabel.className = 'cc-coord-file';
+                fileLabel.textContent = files[c];
+                square.appendChild(fileLabel);
+            }
+
             if (lastMove && (alg === lastMove.from || alg === lastMove.to)) square.classList.add('last-move');
             if (alg === selectedSquare) square.classList.add('selected');
             if (alg === kingSquare) square.classList.add('in-check');
@@ -190,6 +203,19 @@ function updateStats() {
     statBestEl.textContent = String(progress.bestStreak);
     progressBarEl.style.width = total ? `${Math.round((solvedInView / total) * 100)}%` : '0%';
     progressTextEl.textContent = `${solvedInView} / ${total} résolus dans cette sélection`;
+    const ribbonEl = document.getElementById('cc-puzzle-ribbon');
+    if (ribbonEl) {
+        ribbonEl.innerHTML = '';
+        filtered.forEach((p, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cc-puzzle-dot' + (progress.solvedIds.includes(p.id) ? ' solved' : '') + (idx === index ? ' current' : '');
+            btn.textContent = String(idx + 1);
+            btn.title = p.title;
+            btn.addEventListener('click', () => { index = idx; loadPuzzle(); });
+            ribbonEl.appendChild(btn);
+        });
+    }
 }
 
 function loadPuzzle() {
