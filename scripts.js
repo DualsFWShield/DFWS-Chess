@@ -53,6 +53,7 @@ let gameSettings = {
     p2pColor: 'random', // host colour in online mode: random | white | black
     soundEnabled: true,
     autoFlip: true,
+    tableMode: false, // JcJ local : téléphone posé à plat, plateau pivoté à chaque tour vers le joueur au trait
     aiDelay: true,
     evilAlways: false
 };
@@ -278,7 +279,9 @@ function initUI() {
                 const modal = e.target.closest('.modal-overlay');
                 if (!modal) return;
                 if (modal.id === 'p2p-modal') closeP2PModal(true);
-                else modal.classList.add('hidden');
+                // La promotion attend un choix explicite : un clic à côté (ou le
+                // clic synthétique qui suit un appui tactile) ne doit pas la fermer.
+                else if (modal.id !== 'promotion-modal') modal.classList.add('hidden');
             }
         });
     });
@@ -293,6 +296,7 @@ function initUI() {
 function initSettingsControls() {
     const soundToggle = document.getElementById('sound-toggle');
     const flipToggle = document.getElementById('flip-board-toggle');
+    const tableToggle = document.getElementById('table-mode-toggle');
     const aiDelayToggle = document.getElementById('ai-delay-toggle');
     const pieceStyleSelect = document.getElementById('piece-style-select');
 
@@ -303,6 +307,8 @@ function initSettingsControls() {
         if (savedDelay !== null) gameSettings.aiDelay = savedDelay !== '0';
         const savedAutoFlip = localStorage.getItem('dfwchess_auto_flip');
         if (savedAutoFlip !== null) gameSettings.autoFlip = savedAutoFlip !== '0';
+        const savedTableMode = localStorage.getItem('dfwchess_table_mode');
+        if (savedTableMode !== null) gameSettings.tableMode = savedTableMode !== '0';
         const savedStyle = localStorage.getItem('dfwchess_piece_style');
         if (savedStyle === 'png' || savedStyle === 'ascii') boardConfig.style = savedStyle;
         const savedTime = localStorage.getItem('dfwchess_time_control');
@@ -339,6 +345,15 @@ function initSettingsControls() {
             try { localStorage.setItem('dfwchess_auto_flip', flipToggle.checked ? '1' : '0'); } catch (_) { }
         });
     }
+    if (tableToggle) {
+        tableToggle.checked = gameSettings.tableMode;
+        tableToggle.addEventListener('change', () => {
+            gameSettings.tableMode = tableToggle.checked;
+            try { localStorage.setItem('dfwchess_table_mode', tableToggle.checked ? '1' : '0'); } catch (_) { }
+            syncTableModeUI();
+            if (game) updateUI();
+        });
+    }
     if (aiDelayToggle) {
         aiDelayToggle.checked = gameSettings.aiDelay;
         aiDelayToggle.addEventListener('change', () => {
@@ -357,6 +372,7 @@ function initSettingsControls() {
             }
         });
     }
+    syncTableModeUI({ rerender: false });
 }
 
 function setupMenuListeners() {
@@ -478,6 +494,7 @@ function updateMenuVisibility() {
     // Online rooms have their own create/join actions; the classic Play button
     // would start an unconnected local game, so hide it in this mode.
     elements.menu.startGame.style.display = mode === 'p2p' ? 'none' : 'flex';
+    syncTableModeUI({ rerender: false });
 }
 
 function initEngine() {
@@ -577,6 +594,7 @@ function startGame() {
         }
     }
 
+    syncTableModeUI({ rerender: false });
     applyPlayerIdentityUI();
     renderBoard();
     updateUI();
@@ -737,7 +755,9 @@ function finalizeMove(from, to, promotion = 'q', source = 'human', remoteClock =
         gameState.selectedSquare = null;
 
         // Pass-and-play auto-rotation: the side to move stays at the bottom.
-        if (!online && source === 'human' && gameSettings.mode === 'human' && gameSettings.autoFlip) {
+        // En mode « sur une table » le téléphone reste posé mais le plateau pivote à chaque tour
+        // pour que le joueur qui doit jouer ait son camp en bas (UI normale de son côté).
+        if (!online && source === 'human' && gameSettings.mode === 'human' && (gameSettings.autoFlip || gameSettings.tableMode)) {
             boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
             applyPlayerIdentityUI();
         }
@@ -911,6 +931,9 @@ function handleInputStart(point, originalEvent) {
         showLegalMoves(coord);
         createDraggedPiece(piece, point.clientX, point.clientY);
     } else if (gameState.selectedSquare) {
+        // Évite le clic synthétique après un appui tactile : sinon il tombe sur
+        // la modale de promotion qui vient de s'ouvrir et la referme aussitôt.
+        if (originalEvent) originalEvent.preventDefault();
         attemptMove(gameState.selectedSquare, coord);
         clearDrag();
     }
@@ -1098,10 +1121,17 @@ function showPromotionModal(color, callback) {
     const container = modal.querySelector('.promotion-choices');
     container.innerHTML = '';
     const pieces = ['q', 'r', 'b', 'n'];
+    const labels = { q: 'Dame', r: 'Tour', b: 'Fou', n: 'Cavalier' };
     pieces.forEach(p => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.className = 'promo-btn';
-        btn.innerHTML = `<img src="pieces/${color === 'w' ? 'w' : 'b'}${p}.png" style="width:50px;">`;
+        btn.title = labels[p];
+        btn.setAttribute('aria-label', labels[p]);
+        const img = document.createElement('img');
+        img.src = `pieces/${color === 'w' ? 'w' : 'b'}${p}.png`;
+        img.alt = labels[p];
+        btn.appendChild(img);
         btn.onclick = () => { modal.classList.add('hidden'); callback(p); };
         container.appendChild(btn);
     });
@@ -1255,7 +1285,7 @@ function undoMove() {
     gameState.engineFen = null;
     cancelBlunderCheck();
     cancelLaserEffect();
-    if (gameSettings.mode === 'human' && gameSettings.autoFlip) {
+    if (gameSettings.mode === 'human' && (gameSettings.autoFlip || gameSettings.tableMode)) {
         boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
     }
     applyPlayerIdentityUI();
@@ -3841,6 +3871,24 @@ function triggerOnlineFlag(flaggedColor) {
 
 // --- UI helpers -------------------------------------------------------------
 
+// Mode « sur une table » : JcJ local, téléphone posé à plat entre les joueurs.
+function isTableModeActive() {
+    return Boolean(gameSettings.tableMode) && gameSettings.mode === 'human' && !isP2PGameActive();
+}
+
+function syncTableModeUI({ rerender = true } = {}) {
+    const active = isTableModeActive();
+    document.body.classList.toggle('table-mode', active);
+    const row = document.getElementById('table-mode-row');
+    if (row) row.classList.toggle('hidden', gameSettings.mode !== 'human' || isP2PGameActive());
+    if (rerender && game && elements.board) {
+        // Activation en cours de partie : on remet le camp au trait en bas.
+        if (active) boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
+        applyPlayerIdentityUI();
+        renderBoard();
+    }
+}
+
 function applyPlayerIdentityUI() {
     const topAvatar = document.getElementById('top-avatar');
     const topName = document.getElementById('top-player-name');
@@ -3874,8 +3922,17 @@ function applyPlayerIdentityUI() {
         bottomName.textContent = 'Vous';
         applyBotUI();
     } else if (gameSettings.mode === 'human') {
-        topName.textContent = 'Adversaire';
-        bottomName.textContent = 'Vous';
+        if (gameSettings.tableMode) {
+            // Chaque joueur voit son camp indiqué de son côté de la table.
+            const bottomIsWhite = boardConfig.orientation === 'white';
+            topName.textContent = bottomIsWhite ? 'Noirs' : 'Blancs';
+            bottomName.textContent = bottomIsWhite ? 'Blancs' : 'Noirs';
+            if (topRating) topRating.textContent = '';
+            if (bottomRating) bottomRating.textContent = '';
+        } else {
+            topName.textContent = 'Adversaire';
+            bottomName.textContent = 'Vous';
+        }
     } else if (gameSettings.mode === 'ai-vs-ai') {
         topName.textContent = 'IA (Noirs)';
         bottomName.textContent = 'IA (Blancs)';

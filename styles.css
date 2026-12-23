@@ -385,6 +385,24 @@ body {
     filter: drop-shadow(0 5px 15px rgba(0, 0, 0, 0.5));
 }
 
+/* Mode « sur une table » : la carte du joueur d'en face est lisible de son côté */
+body.table-mode .play-column .opponent-panel .player-card {
+    transform: rotate(180deg);
+}
+
+.setting-row .setting-label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-right: 10px;
+}
+
+.setting-row .setting-label small {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    line-height: 1.3;
+}
+
 /* --- Progress Bar --- */
 .progress-wrapper {
     position: relative;
@@ -977,14 +995,23 @@ body {
 }
 
 /* Promotion Choices */
+#promotion-modal .modal-card.compact {
+    max-width: min(340px, calc(100vw - 24px));
+}
+
 .promotion-choices {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     justify-content: center;
-    gap: 12px;
+    gap: 8px;
     margin-top: 16px;
 }
 
 .promo-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     background: rgba(255, 255, 255, 0.08);
     border: 2px solid transparent;
     border-radius: var(--radius-md);
@@ -1001,6 +1028,19 @@ body {
 
 .promo-btn img {
     display: block;
+    width: 100%;
+    max-width: 50px;
+    height: auto;
+}
+
+@media (max-width: 420px) {
+    .promotion-choices {
+        gap: 6px;
+    }
+
+    .promo-btn {
+        padding: 5px;
+    }
 }
 
 /* Game Status Overlay */
