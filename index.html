@@ -265,62 +265,125 @@
                         </div>
                     </div>
 
-                    <div id="p2p-lobby-actions" class="p2p-lobby-actions">
-                        <button type="button" id="p2p-create-btn" class="btn primary-btn p2p-action">
-                            <i class="fas fa-link"></i> Créer une invitation
-                        </button>
-                        <button type="button" id="p2p-join-btn" class="btn secondary-btn p2p-action">
-                            <i class="fas fa-right-to-bracket"></i> Rejoindre
+                    <div id="p2p-signaling-bar" class="p2p-signaling-bar">
+                        <span class="p2p-sig-dot" id="p2p-sig-dot"></span>
+                        <span id="p2p-signaling-text">Connexion au réseau en ligne…</span>
+                        <span id="p2p-online-count" class="p2p-online-count">0 en ligne</span>
+                    </div>
+
+                    <div class="p2p-block">
+                        <div class="p2p-block-head">
+                            <span><i class="fas fa-users"></i> Adversaires en ligne</span>
+                        </div>
+                        <div id="p2p-peers-list" class="p2p-peers-list" aria-live="polite"></div>
+                    </div>
+
+                    <div class="p2p-block p2p-room-block">
+                        <div class="p2p-block-head">
+                            <span><i class="fas fa-door-open"></i> Salon privé</span>
+                        </div>
+                        <div class="p2p-room-join-row">
+                            <input id="p2p-room-input" class="text-input p2p-room-input" type="text" maxlength="6" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" aria-label="Code du salon (6 caractères)">
+                            <button type="button" id="p2p-room-join-btn" class="btn secondary-btn p2p-action">
+                                <i class="fas fa-right-to-bracket"></i> Rejoindre
+                            </button>
+                        </div>
+                        <button type="button" id="p2p-room-create-btn" class="btn primary-btn p2p-action">
+                            <i class="fas fa-plus"></i> Créer un salon (code à 6 caractères)
                         </button>
                     </div>
 
-                    <div id="p2p-join-panel" class="p2p-panel hidden">
-                        <label for="p2p-offer-input">Collez le lien ou le code d’invitation</label>
-                        <textarea id="p2p-offer-input" class="p2p-code" rows="2" placeholder="https://…/#p2p=dfwc1…" spellcheck="false"></textarea>
-                        <button type="button" id="p2p-join-submit" class="btn secondary-btn p2p-action">
-                            <i class="fas fa-arrow-right"></i> Générer ma réponse
-                        </button>
-                    </div>
-
-                    <div id="p2p-host-panel" class="p2p-panel hidden">
+                    <div id="p2p-room-panel" class="p2p-panel hidden">
                         <div class="p2p-step">
                             <span class="p2p-step-num">1</span>
                             <div>
-                                <strong>Partagez ce lien</strong>
-                                <p>Votre adversaire l’ouvre, puis vous renvoie le code de réponse.</p>
+                                <strong>Code du salon</strong>
+                                <p>Communiquez ce code à votre adversaire.</p>
+                            </div>
+                        </div>
+                        <div class="p2p-room-code-row">
+                            <div id="p2p-room-code" class="p2p-room-code" aria-label="Code du salon">------</div>
+                            <button type="button" class="copy-btn" data-copy-target="p2p-room-code" title="Copier le code" aria-label="Copier le code"><i class="far fa-copy"></i></button>
+                        </div>
+                        <div class="p2p-step">
+                            <span class="p2p-step-num">2</span>
+                            <div>
+                                <strong>Ou partagez le lien</strong>
+                                <p>Il ouvre le menu en ligne et rejoint le salon automatiquement.</p>
                             </div>
                         </div>
                         <div class="copy-row">
-                            <input id="p2p-link-output" class="text-input p2p-code-single" type="text" readonly aria-label="Lien d’invitation">
-                            <button type="button" class="copy-btn" data-copy-target="p2p-link-output" title="Copier le lien" aria-label="Copier le lien"><i class="far fa-copy"></i></button>
+                            <input id="p2p-room-link" class="text-input p2p-code-single" type="text" readonly aria-label="Lien du salon">
+                            <button type="button" class="copy-btn" data-copy-target="p2p-room-link" title="Copier le lien" aria-label="Copier le lien"><i class="far fa-copy"></i></button>
                         </div>
-                        <div class="p2p-step">
-                            <span class="p2p-step-num">2</span>
-                            <div>
-                                <strong>Collez la réponse</strong>
-                                <p>Elle ressemble à <code>dfwc1…</code>.</p>
-                            </div>
-                        </div>
-                        <textarea id="p2p-answer-input" class="p2p-code" rows="2" placeholder="Collez ici la réponse de votre adversaire" spellcheck="false"></textarea>
-                        <button type="button" id="p2p-connect-btn" class="btn primary-btn p2p-action">
-                            <i class="fas fa-plug"></i> Connecter
-                        </button>
+                        <div class="p2p-waiting"><span class="spinner"></span> En attente d’un adversaire…</div>
                     </div>
 
-                    <div id="p2p-guest-panel" class="p2p-panel hidden">
-                        <div class="p2p-step">
-                            <span class="p2p-step-num">2</span>
-                            <div>
-                                <strong>Renvoyez cette réponse à l’hôte</strong>
-                                <p>Dès qu’il l’a collée, la partie démarre automatiquement.</p>
-                            </div>
-                        </div>
-                        <textarea id="p2p-answer-output" class="p2p-code" rows="3" readonly spellcheck="false" aria-label="Code de réponse"></textarea>
-                        <button type="button" class="btn primary-btn p2p-action" data-copy-target="p2p-answer-output">
-                            <i class="far fa-copy"></i> Copier la réponse
-                        </button>
-                        <div class="p2p-waiting"><span class="spinner"></span> En attente de l’hôte…</div>
+                    <div id="p2p-waiting-panel" class="p2p-panel hidden">
+                        <div id="p2p-waiting-title" class="p2p-waiting-title">Connexion…</div>
+                        <p id="p2p-waiting-text" class="p2p-waiting-text"></p>
+                        <div class="p2p-waiting"><span class="spinner"></span> <span id="p2p-waiting-label">Connexion en cours…</span></div>
                     </div>
+
+                    <details class="p2p-manual">
+                        <summary>Invitation manuelle (secours sans réseau)</summary>
+                        <div id="p2p-lobby-actions" class="p2p-lobby-actions">
+                            <button type="button" id="p2p-create-btn" class="btn secondary-btn p2p-action">
+                                <i class="fas fa-link"></i> Créer une invitation
+                            </button>
+                            <button type="button" id="p2p-join-btn" class="btn secondary-btn p2p-action">
+                                <i class="fas fa-right-to-bracket"></i> Rejoindre
+                            </button>
+                        </div>
+
+                        <div id="p2p-join-panel" class="p2p-panel hidden">
+                            <label for="p2p-offer-input">Collez le lien ou le code d’invitation</label>
+                            <textarea id="p2p-offer-input" class="p2p-code" rows="2" placeholder="https://…/#p2p=dfwc1…" spellcheck="false"></textarea>
+                            <button type="button" id="p2p-join-submit" class="btn secondary-btn p2p-action">
+                                <i class="fas fa-arrow-right"></i> Générer ma réponse
+                            </button>
+                        </div>
+
+                        <div id="p2p-host-panel" class="p2p-panel hidden">
+                            <div class="p2p-step">
+                                <span class="p2p-step-num">1</span>
+                                <div>
+                                    <strong>Partagez ce lien</strong>
+                                    <p>Votre adversaire l’ouvre, puis vous renvoie le code de réponse.</p>
+                                </div>
+                            </div>
+                            <div class="copy-row">
+                                <input id="p2p-link-output" class="text-input p2p-code-single" type="text" readonly aria-label="Lien d’invitation">
+                                <button type="button" class="copy-btn" data-copy-target="p2p-link-output" title="Copier le lien" aria-label="Copier le lien"><i class="far fa-copy"></i></button>
+                            </div>
+                            <div class="p2p-step">
+                                <span class="p2p-step-num">2</span>
+                                <div>
+                                    <strong>Collez la réponse</strong>
+                                    <p>Elle ressemble à <code>dfwc1…</code>.</p>
+                                </div>
+                            </div>
+                            <textarea id="p2p-answer-input" class="p2p-code" rows="2" placeholder="Collez ici la réponse de votre adversaire" spellcheck="false"></textarea>
+                            <button type="button" id="p2p-connect-btn" class="btn primary-btn p2p-action">
+                                <i class="fas fa-plug"></i> Connecter
+                            </button>
+                        </div>
+
+                        <div id="p2p-guest-panel" class="p2p-panel hidden">
+                            <div class="p2p-step">
+                                <span class="p2p-step-num">2</span>
+                                <div>
+                                    <strong>Renvoyez cette réponse à l’hôte</strong>
+                                    <p>Dès qu’il l’a collée, la partie démarre automatiquement.</p>
+                                </div>
+                            </div>
+                            <textarea id="p2p-answer-output" class="p2p-code" rows="3" readonly spellcheck="false" aria-label="Code de réponse"></textarea>
+                            <button type="button" class="btn primary-btn p2p-action" data-copy-target="p2p-answer-output">
+                                <i class="far fa-copy"></i> Copier la réponse
+                            </button>
+                            <div class="p2p-waiting"><span class="spinner"></span> En attente de l’hôte…</div>
+                        </div>
+                    </details>
 
                     <div id="p2p-lobby-status" class="p2p-lobby-status" role="status" aria-live="polite"></div>
                     <div class="p2p-lobby-footer">

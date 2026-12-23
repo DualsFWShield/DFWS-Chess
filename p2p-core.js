@@ -380,6 +380,104 @@ export function buildInviteLink(baseUrl, token) {
 }
 
 // ---------------------------------------------------------------------------
+// Online rooms: 6-character codes + MQTT topic helpers
+// ---------------------------------------------------------------------------
+
+export const ROOM_CODE_LENGTH = 6;
+// No ambiguous characters (0/O, 1/I) so codes are easy to read out loud.
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const MQTT_TOPIC_PREFIX = 'dfwchess/v1';
+
+/** Uppercases, strips anything non-alphanumeric and truncates to 6 chars. */
+export function normalizeRoomCode(input) {
+    return String(input ?? '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, ROOM_CODE_LENGTH);
+}
+
+export function isValidRoomCode(code) {
+    return /^[A-Z0-9]{6}$/.test(String(code ?? ''));
+}
+
+/** Generates a 6-character code mixing uppercase letters and digits. */
+export function generateRoomCode(random = Math.random) {
+    const alphabet = ROOM_CODE_ALPHABET;
+    for (let attempt = 0; attempt < 32; attempt++) {
+        let code = '';
+        for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+            const raw = Number(random());
+            const r = Number.isFinite(raw) ? Math.min(0.999999, Math.max(0, raw)) : 0;
+            code += alphabet[Math.floor(r * alphabet.length)];
+        }
+        if (/[A-Z]/.test(code) && /[0-9]/.test(code)) return code;
+    }
+    return 'DFW5CH';
+}
+
+export function sanitizeClientId(id) {
+    return String(id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+}
+
+export function presenceTopic(clientId) {
+    return `${MQTT_TOPIC_PREFIX}/presence/${sanitizeClientId(clientId)}`;
+}
+
+export function presenceWildcardTopic() {
+    return `${MQTT_TOPIC_PREFIX}/presence/+`;
+}
+
+export function inviteTopic(clientId) {
+    return `${MQTT_TOPIC_PREFIX}/invite/${sanitizeClientId(clientId)}`;
+}
+
+/** Pulse topic (single-level wildcard) for the retained room offer. */
+export function roomOfferTopic(code) {
+    return `${MQTT_TOPIC_PREFIX}/room/${normalizeRoomCode(code)}/offer`;
+}
+
+/** Guest answer topic for a room. */
+export function roomAnswerTopic(code) {
+    return `${MQTT_TOPIC_PREFIX}/room/${normalizeRoomCode(code)}/answer`;
+}
+
+/** Guest join-request topic (host re-publishes its offer on arrival). */
+export function roomJoinTopic(code) {
+    return `${MQTT_TOPIC_PREFIX}/room/${normalizeRoomCode(code)}/join`;
+}
+
+/** Parses a room topic into { code, kind: 'offer' | 'answer' | 'join' } or null. */
+export function parseRoomTopic(topic) {
+    const match = /^dfwchess\/v1\/room\/([A-Z0-9]{6})\/(offer|answer|join)$/.exec(String(topic ?? ''));
+    return match ? { code: match[1], kind: match[2] } : null;
+}
+
+export function clientIdFromPresenceTopic(topic) {
+    const prefix = `${MQTT_TOPIC_PREFIX}/presence/`;
+    const text = String(topic ?? '');
+    if (!text.startsWith(prefix)) return '';
+    const rest = text.slice(prefix.length);
+    if (!rest || rest.includes('/')) return '';
+    return sanitizeClientId(rest);
+}
+
+/** Extracts the client id from an invite topic, or '' for any other topic. */
+export function inviteClientIdFromTopic(topic) {
+    const prefix = `${MQTT_TOPIC_PREFIX}/invite/`;
+    const text = String(topic ?? '');
+    if (!text.startsWith(prefix)) return '';
+    const rest = text.slice(prefix.length);
+    if (!rest || rest.includes('/')) return '';
+    return sanitizeClientId(rest);
+}
+
+/** Shareable link for a 6-character room code (parsed as a room code by the app). */
+export function buildRoomLink(baseUrl, code) {
+    const base = String(baseUrl || '').split('#')[0];
+    return `${base}#p2p=${normalizeRoomCode(code)}`;
+}
+
+// ---------------------------------------------------------------------------
 // Message validation
 // ---------------------------------------------------------------------------
 

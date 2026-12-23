@@ -3,18 +3,39 @@ import assert from 'node:assert/strict';
 
 import {
     OnlineClock,
+    ROOM_CODE_LENGTH,
     buildInviteLink,
+    buildRoomLink,
+    clientIdFromPresenceTopic,
     decodeSignal,
     encodeSignal,
     extractInviteToken,
     formatClock,
+    generateRoomCode,
+    inviteClientIdFromTopic,
+    inviteTopic,
     isValidMoveMessage,
+    isValidRoomCode,
     isValidStartMessage,
     normalizeLobbyConfig,
+    normalizeRoomCode,
+    parseRoomTopic,
+    presenceTopic,
+    presenceWildcardTopic,
+    roomAnswerTopic,
+    roomJoinTopic,
+    roomOfferTopic,
     sanitizeChat,
     sanitizeClockConfig,
     sanitizeName
 } from '../p2p-core.js';
+import {
+    buildConnectPacket,
+    buildPublishPacket,
+    buildSubscribePacket,
+    decodeMqttPacket,
+    encodeRemainingLength
+} from '../p2p-signaling.js';
 
 test('formatClock shows tenths under 20 seconds and rounds safely at zero', () => {
     assert.equal(formatClock(600_000), '10:00');
@@ -150,4 +171,89 @@ test('signal decoder rejects foreign, truncated and oversized payloads', async (
     await assert.rejects(() => decodeSignal('dfwc1.z.AAAA'), /./);
     const bad = await encodeSignal({ v: 1, t: 'offer' });
     await assert.rejects(() => decodeSignal(bad), /invalide/);
+});
+
+test('room codes are 6 uppercase letters/digits and normalised from user input', () => {
+    assert.equal(ROOM_CODE_LENGTH, 6);
+    assert.equal(normalizeRoomCode(' ab-c12 3! '), 'ABC123');
+    assert.equal(normalizeRoomCode('abcdefgh'), 'ABCDEF');
+    assert.equal(isValidRoomCode('ABC123'), true);
+    assert.equal(isValidRoomCode('ABC12'), false);
+    assert.equal(isValidRoomCode('abc123'), false);
+    assert.equal(isValidRoomCode('ABC12!'), false);
+
+    // Deterministic random draws: always mixes letters and digits.
+    const seq = [0, 0.2, 0.4, 0.6, 0.8, 0.99];
+    let i = 0;
+    const code = generateRoomCode(() => seq[i++ % seq.length]);
+    assert.match(code, /^[A-Z0-9]{6}$/);
+    assert.match(code, /[A-Z]/);
+    assert.match(code, /[0-9]/);
+    for (let n = 0; n < 50; n++) {
+        const c = generateRoomCode();
+        assert.equal(c.length, 6);
+        assert.ok(isValidRoomCode(c));
+        assert.match(c, /[A-Z]/);
+        assert.match(c, /[0-9]/);
+    }
+});
+
+test('signalling topics round-trip presence, invites and rooms', () => {
+    assert.equal(presenceTopic('client-1'), 'dfwchess/v1/presence/client-1');
+    assert.equal(presenceWildcardTopic(), 'dfwchess/v1/presence/+');
+    assert.equal(clientIdFromPresenceTopic('dfwchess/v1/presence/client-1'), 'client-1');
+    assert.equal(clientIdFromPresenceTopic('dfwchess/v1/presence/a/b'), '');
+    assert.equal(clientIdFromPresenceTopic('dfwchess/v1/invite/client-1'), '');
+
+    assert.equal(inviteTopic('client-2'), 'dfwchess/v1/invite/client-2');
+    assert.equal(inviteClientIdFromTopic('dfwchess/v1/invite/client-2'), 'client-2');
+    assert.equal(inviteClientIdFromTopic('dfwchess/v1/invite/'), '');
+
+    assert.equal(roomOfferTopic('ab-c123'), 'dfwchess/v1/room/ABC123/offer');
+    assert.equal(roomAnswerTopic('ABC123'), 'dfwchess/v1/room/ABC123/answer');
+    assert.equal(roomJoinTopic('ABC123'), 'dfwchess/v1/room/ABC123/join');
+    assert.deepEqual(parseRoomTopic('dfwchess/v1/room/ABC123/offer'), { code: 'ABC123', kind: 'offer' });
+    assert.deepEqual(parseRoomTopic('dfwchess/v1/room/ABC123/join'), { code: 'ABC123', kind: 'join' });
+    assert.equal(parseRoomTopic('dfwchess/v1/room/abc123/offer'), null);
+    assert.equal(parseRoomTopic('dfwchess/v1/room/ABC123/other'), null);
+
+    assert.equal(buildRoomLink('https://example.test/chess/index.html#old', 'abc123'), 'https://example.test/chess/index.html#p2p=ABC123');
+});
+
+test('MQTT packets encode and decode properly', () => {
+    assert.deepEqual(Array.from(encodeRemainingLength(0)), [0]);
+    assert.deepEqual(Array.from(encodeRemainingLength(127)), [127]);
+    assert.deepEqual(Array.from(encodeRemainingLength(128)), [0x80, 0x01]);
+    assert.deepEqual(Array.from(encodeRemainingLength(16383)), [0xff, 0x7f]);
+
+    const connect = buildConnectPacket({
+        clientId: 'client-1',
+        keepAlive: 30,
+        willTopic: 'dfwchess/v1/presence/client-1',
+        willPayload: ''
+    });
+    assert.equal(connect[0] >> 4, 1);
+    const decodedConnect = decodeMqttPacket(connect);
+    assert.ok(decodedConnect);
+    assert.equal(decodedConnect.nextOffset, connect.length);
+
+    const publish = buildPublishPacket('dfwchess/v1/room/ABC123/offer', JSON.stringify({ v: 1, type: 'offer' }), { retain: true });
+    assert.equal(publish[0] & 0x0f, 0x01);
+    const decoded = decodeMqttPacket(publish);
+    assert.equal(decoded.packet.type, 3);
+    assert.equal(decoded.packet.topic, 'dfwchess/v1/room/ABC123/offer');
+    assert.equal(decoded.packet.retain, true);
+    assert.deepEqual(JSON.parse(decoded.packet.payload), { v: 1, type: 'offer' });
+
+    // Partial packet is not decoded; concatenated packets decode in sequence.
+    const subscribe = buildSubscribePacket(7, ['dfwchess/v1/presence/+']);
+    assert.equal(decodeMqttPacket(publish.subarray(0, 4)), null);
+    const stream = new Uint8Array(publish.length + subscribe.length);
+    stream.set(publish, 0);
+    stream.set(subscribe, publish.length);
+    const first = decodeMqttPacket(stream, 0);
+    const second = decodeMqttPacket(stream, first.nextOffset);
+    assert.equal(second.packet.type, 8);
+    assert.equal(second.packet.packetId, 7);
+    assert.equal(second.nextOffset, stream.length);
 });

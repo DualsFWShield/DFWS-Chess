@@ -1,5 +1,12 @@
 import { Chess } from './chess.js';
-import { PUZZLES, PUZZLE_THEMES } from './puzzles-data.js';
+import { PUZZLES } from './puzzles-data.js';
+import {
+    LICHESS_ANGLES,
+    buildLichessBatchUrl,
+    buildLichessNextUrl,
+    normalizeLichessBatch,
+    pickMoveForExpected
+} from './puzzles-core.js';
 
 // --- DOM ---
 const boardEl = document.getElementById('chessboard');
@@ -27,9 +34,12 @@ const PIECE_GLYPHS = {
     R: '♖', N: '♘', B: '♗', Q: '♕', K: '♔', P: '♙'
 };
 const STORAGE_KEY = 'dfwchess_puzzles_v1';
+const BATCH_SIZE = 12;
+const FETCH_TIMEOUT_MS = 9000;
 
 // --- State ---
-let activeTheme = 'Tous';
+let activeAngle = 'mix';
+let activeLabel = 'Tous';
 let filtered = PUZZLES.slice();
 let index = 0;
 let game = new Chess();
@@ -41,6 +51,11 @@ let solved = false;
 let failedOnce = false;
 let hinted = false;
 let inputLocked = false;
+let source = 'local'; // 'lichess' | 'local'
+let requestSeq = 0;
+let loading = false;
+let loadingMore = false;
+let loadErrorTimer = null;
 
 let progress = loadProgress();
 
@@ -103,20 +118,163 @@ function uciFromMove(move) {
     return move.from + move.to + (move.promotion || '');
 }
 
+// --- Lichess loading with local fallback ------------------------------------
+
+function localPuzzlesForActive() {
+    if (activeAngle === 'mix') return PUZZLES.slice();
+    const matching = PUZZLES.filter(p => p.theme === activeLabel);
+    return matching.length ? matching : PUZZLES.slice();
+}
+
+function fetchWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } })
+        .finally(() => clearTimeout(timer));
+}
+
+async function loadPuzzlesForAngle(angle, label, { offlineNote = false } = {}) {
+    const seq = ++requestSeq;
+    source = 'lichess';
+    loading = true;
+    loadingMore = false;
+    renderLoadingState();
+
+    try {
+        const response = await fetchWithTimeout(buildLichessBatchUrl(angle, BATCH_SIZE));
+        if (!response.ok) throw new Error(`Lichess HTTP ${response.status}`);
+        const payload = await response.json();
+        if (seq !== requestSeq) return;
+        const puzzles = normalizeLichessBatch(payload, { angleLabel: label });
+        if (!puzzles.length) throw new Error('Aucun problème reçu.');
+        loading = false;
+        filtered = puzzles;
+        index = 0;
+        source = 'lichess';
+        loadPuzzle();
+    } catch (err) {
+        if (seq !== requestSeq) return;
+        loading = false;
+        showLocalFallback({ notify: true });
+        if (offlineNote) console.warn('[Puzzles] Mode hors ligne', err);
+    }
+}
+
+function showLocalFallback({ notify = false } = {}) {
+    source = 'local';
+    filtered = localPuzzlesForActive();
+    index = 0;
+    loadPuzzle();
+    if (notify) {
+        setFeedback('Lichess indisponible — problèmes locaux chargés.', '');
+    }
+}
+
+// Lichess' batch endpoint serves the same cached selection per angle, so new
+// puzzles for "Suivant" at the end of a batch come from /api/puzzle/next.
+async function fetchFreshNextPuzzles(angle, label, existing, count = 8) {
+    const requests = [];
+    for (let i = 0; i < count; i++) {
+        requests.push(
+            fetchWithTimeout(buildLichessNextUrl(angle))
+                .then(r => (r.ok ? r.json() : null))
+                .then(payload => (payload ? normalizeLichessBatch(payload, { angleLabel: label }) : []))
+                .catch(() => [])
+        );
+    }
+    const results = await Promise.all(requests);
+    const seen = new Set(existing);
+    const fresh = [];
+    for (const list of results) {
+        for (const p of list) {
+            if (seen.has(p.id)) continue;
+            seen.add(p.id);
+            fresh.push(p);
+        }
+    }
+    return fresh;
+}
+
+async function loadMorePuzzles() {
+    if (loading || loadingMore || source !== 'lichess') return;
+    const seq = requestSeq;
+    loadingMore = true;
+    if (nextBtn) nextBtn.disabled = true;
+    try {
+        const response = await fetchWithTimeout(buildLichessBatchUrl(activeAngle, BATCH_SIZE));
+        if (!response.ok) throw new Error(`Lichess HTTP ${response.status}`);
+        const payload = await response.json();
+        if (seq !== requestSeq) return;
+        const existing = new Set(filtered.map(p => p.id));
+        let fresh = normalizeLichessBatch(payload, { angleLabel: activeLabel }).filter(p => !existing.has(p.id));
+        if (!fresh.length) {
+            fresh = await fetchFreshNextPuzzles(activeAngle, activeLabel, existing);
+            if (seq !== requestSeq) return;
+        }
+        if (!fresh.length) {
+            loadingMore = false;
+            if (nextBtn) nextBtn.disabled = false;
+            setFeedback('Aucun nouveau problème disponible pour le moment.', '');
+            return;
+        }
+        const start = filtered.length;
+        filtered = filtered.concat(fresh);
+        index = start;
+        loadPuzzle();
+    } catch (_) {
+        if (seq === requestSeq) {
+            loadingMore = false;
+            if (index >= filtered.length - 1) {
+                setFeedback('Impossible de charger la suite. Vérifiez votre connexion.', 'error');
+            }
+        }
+        const canNext = source === 'lichess' ? true : index < filtered.length - 1;
+        if (nextBtn) nextBtn.disabled = !canNext;
+        return;
+    }
+    loadingMore = false;
+    if (nextBtn) nextBtn.disabled = false;
+}
+
+function renderLoadingState() {
+    game = new Chess();
+    solverColor = 'w';
+    solutionIndex = 0;
+    selectedSquare = null;
+    lastMove = null;
+    solved = false;
+    inputLocked = true;
+    themeEl.textContent = activeLabel;
+    difficultyEl.textContent = '···';
+    titleEl.textContent = 'Chargement des problèmes Lichess…';
+    turnEl.textContent = 'Connexion à l’API Lichess…';
+    feedbackEl.textContent = '';
+    feedbackEl.className = '';
+    hintEl.style.display = 'none';
+    explanationEl.style.display = 'none';
+    hintBtn.disabled = true;
+    resetBtn.disabled = true;
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+    renderBoard();
+    updateStats();
+}
+
 // --- Rendering ---
 function renderThemeFilter() {
     themeFilterEl.innerHTML = '';
-    PUZZLE_THEMES.forEach(theme => {
+    LICHESS_ANGLES.forEach(({ angle, label }) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'theme-chip' + (theme === activeTheme ? ' active' : '');
-        btn.textContent = theme;
+        btn.className = 'theme-chip' + (angle === activeAngle ? ' active' : '');
+        btn.textContent = label;
+        btn.dataset.angle = angle;
         btn.addEventListener('click', () => {
-            activeTheme = theme;
-            filtered = theme === 'Tous' ? PUZZLES.slice() : PUZZLES.filter(p => p.theme === theme);
-            index = 0;
+            if (angle === activeAngle && !loading && filtered.length) return;
+            activeAngle = angle;
+            activeLabel = label;
             renderThemeFilter();
-            loadPuzzle();
+            loadPuzzlesForAngle(angle, label);
         });
         themeFilterEl.appendChild(btn);
     });
@@ -202,7 +360,9 @@ function updateStats() {
     statStreakEl.textContent = String(progress.streak);
     statBestEl.textContent = String(progress.bestStreak);
     progressBarEl.style.width = total ? `${Math.round((solvedInView / total) * 100)}%` : '0%';
-    progressTextEl.textContent = `${solvedInView} / ${total} résolus dans cette sélection`;
+    progressTextEl.textContent = loading
+        ? 'Chargement des problèmes Lichess…'
+        : `${solvedInView} / ${total} résolus dans cette sélection`;
     const ribbonEl = document.getElementById('cc-puzzle-ribbon');
     if (ribbonEl) {
         ribbonEl.innerHTML = '';
@@ -247,7 +407,7 @@ function loadPuzzle() {
     hintBtn.disabled = false;
     resetBtn.disabled = false;
     prevBtn.disabled = index <= 0;
-    nextBtn.disabled = index >= filtered.length - 1;
+    nextBtn.disabled = source === 'local' ? index >= filtered.length - 1 : loadingMore;
 
     renderBoard();
     updateStats();
@@ -259,7 +419,7 @@ function setFeedback(text, kind = '') {
 }
 
 function onSquareClick(alg) {
-    if (solved || inputLocked) return;
+    if (solved || inputLocked || loading) return;
     if (game.turn() !== solverColor) return;
 
     const piece = game.get(alg);
@@ -287,13 +447,14 @@ function onSquareClick(alg) {
 function tryMove(from, to) {
     const puzzle = currentPuzzle();
     if (!puzzle) return;
-    const legal = game.moves({ from, to, verbose: true });
-    if (!legal.length) return;
+    // The bundled chess.js ignores from/to in moves(): enumerate legal moves
+    // and filter here so the clicked move is validated, not the first legal one.
+    const legalMoves = game.moves({ verbose: true }).filter(m => m.from === from && m.to === to);
+    if (!legalMoves.length) return;
 
-    // Promotion: puzzles promote to a queen (the only promotion used in the library).
-    const isPromotion = legal.some(m => m.promotion);
-    const move = isPromotion ? legal.find(m => m.promotion === 'q') || legal[0] : legal[0];
     const expectedUci = puzzle.solution[solutionIndex];
+    const move = pickMoveForExpected(legalMoves, expectedUci);
+    if (!move) return;
     const playedUci = uciFromMove(move);
 
     if (playedUci !== expectedUci) {
@@ -383,17 +544,19 @@ function finishPuzzle() {
 }
 
 hintBtn.addEventListener('click', () => {
-    if (solved) return;
+    if (solved || loading) return;
     hinted = true;
     hintEl.style.display = 'block';
     setFeedback('Indice affiché — le puzzle reste résoluble.', '');
 });
 
 resetBtn.addEventListener('click', () => {
+    if (loading) return;
     loadPuzzle();
 });
 
 prevBtn.addEventListener('click', () => {
+    if (loading) return;
     if (index > 0) {
         index--;
         loadPuzzle();
@@ -401,17 +564,24 @@ prevBtn.addEventListener('click', () => {
 });
 
 nextBtn.addEventListener('click', () => {
+    if (loading) return;
     if (index < filtered.length - 1) {
         index++;
         loadPuzzle();
+    } else if (source === 'lichess') {
+        loadMorePuzzles();
     }
 });
 
 document.addEventListener('keydown', (e) => {
+    if (loading) return;
     if (e.key === 'ArrowLeft' && index > 0) { index--; loadPuzzle(); }
-    else if (e.key === 'ArrowRight' && index < filtered.length - 1) { index++; loadPuzzle(); }
+    else if (e.key === 'ArrowRight') {
+        if (index < filtered.length - 1) { index++; loadPuzzle(); }
+        else if (source === 'lichess') loadMorePuzzles();
+    }
 });
 
 applyTheme();
 renderThemeFilter();
-loadPuzzle();
+loadPuzzlesForAngle(activeAngle, activeLabel);

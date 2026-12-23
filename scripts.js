@@ -1,16 +1,32 @@
 import { P2PConnection } from './p2p.js';
+import { P2PSignalingClient } from './p2p-signaling.js';
 import {
     OnlineClock,
     P2P_PROTOCOL_VERSION,
+    SIGNAL_PREFIX,
     buildInviteLink,
+    buildRoomLink,
+    clientIdFromPresenceTopic,
     colorName,
     extractInviteToken,
     formatClock,
+    generateRoomCode,
+    inviteClientIdFromTopic,
+    inviteTopic,
     isValidMoveMessage,
+    isValidRoomCode,
     isValidStartMessage,
     normalizeLobbyConfig,
+    normalizeRoomCode,
     otherColor,
+    parseRoomTopic,
+    presenceTopic,
+    presenceWildcardTopic,
+    roomAnswerTopic,
+    roomJoinTopic,
+    roomOfferTopic,
     sanitizeChat,
+    sanitizeClientId,
     sanitizeClockConfig,
     sanitizeName
 } from './p2p-core.js';
@@ -170,8 +186,29 @@ const p2p = {
     hostName: '',
     guestName: '',
     hostColor: null,
-    disconnectNotified: false
+    disconnectNotified: false,
+    // Online signalling (presence + room codes over MQTT/WebSocket)
+    signaling: null,
+    clientId: '',
+    sigState: 'idle',
+    peers: new Map(), // clientId -> { id, name, lastSeen, status }
+    presenceTimer: null,
+    pruneTimer: null,
+    roomCode: null,
+    roomTopics: null,
+    roomOfferToken: null,
+    roomAnswered: false,
+    roomJoiners: new Map(),
+    roomJoinTimer: null,
+    inviteTarget: null,
+    pendingInvite: null
 };
+
+const PEER_TTL_MS = 45_000;
+const PRESENCE_HEARTBEAT_MS = 15_000;
+const PEER_PRUNE_MS = 5_000;
+const ROOM_OFFER_MAX_AGE_MS = 120_000;
+const MAX_SIGNAL_PAYLOAD = 64_000;
 
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', () => {
@@ -436,6 +473,8 @@ function updateMenuVisibility() {
     }
 
     if (p2pSection) p2pSection.style.display = mode === 'p2p' ? 'block' : 'none';
+    // Connect presence/signalling as soon as the online lobby is opened.
+    if (mode === 'p2p') ensureSignaling();
     // Online rooms have their own create/join actions; the classic Play button
     // would start an unconnected local game, so hide it in this mode.
     elements.menu.startGame.style.display = mode === 'p2p' ? 'none' : 'flex';
@@ -1910,9 +1949,16 @@ function initP2PUI() {
     const nameInput = document.getElementById('p2p-name-input');
     const acceptBtn = document.getElementById('p2p-modal-accept');
     const declineBtn = document.getElementById('p2p-modal-decline');
+    const roomCreateBtn = document.getElementById('p2p-room-create-btn');
+    const roomJoinBtn = document.getElementById('p2p-room-join-btn');
+    const roomInput = document.getElementById('p2p-room-input');
+    const peersList = document.getElementById('p2p-peers-list');
+
+    p2p.clientId = getOrCreateClientId();
+    updateSignalingUI();
 
     if (!P2PConnection.isSupported()) {
-        [createBtn, joinBtn, joinSubmit, connectBtn].forEach(btn => {
+        [createBtn, joinBtn, joinSubmit, connectBtn, roomCreateBtn, roomJoinBtn].forEach(btn => {
             if (btn) btn.disabled = true;
         });
         setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur : le mode en ligne est indisponible.', 'error');
@@ -1922,18 +1968,40 @@ function initP2PUI() {
         const saved = localStorage.getItem('dfwchess_pseudo');
         if (saved && nameInput && !nameInput.value) nameInput.value = sanitizeName(saved, '');
     } catch (_) { /* storage may be unavailable */ }
+    if (nameInput && nameInput.value) p2p.localName = sanitizeName(nameInput.value, 'Joueur');
 
     nameInput?.addEventListener('change', () => {
         const clean = sanitizeName(nameInput.value, 'Joueur');
         nameInput.value = clean;
         p2p.localName = clean;
         try { localStorage.setItem('dfwchess_pseudo', clean); } catch (_) { }
+        publishPresence();
     });
     nameInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
             nameInput.blur();
         }
+    });
+
+    roomCreateBtn?.addEventListener('click', handleCreateRoom);
+    roomJoinBtn?.addEventListener('click', () => {
+        joinRoomWithSignaling(roomInput?.value || '');
+    });
+    roomInput?.addEventListener('input', () => {
+        const clean = normalizeRoomCode(roomInput.value);
+        if (roomInput.value !== clean) roomInput.value = clean;
+    });
+    roomInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            joinRoomWithSignaling(roomInput.value);
+        }
+    });
+    peersList?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-challenge]');
+        if (!btn || btn.disabled) return;
+        challengePeer(btn.dataset.challenge);
     });
 
     document.querySelectorAll('input[name="p2p-color"]').forEach(input => {
@@ -2017,6 +2085,8 @@ function initP2PUI() {
                 });
             } catch (_) { /* page is unloading */ }
         }
+        clearOwnPresence();
+        cancelRoomSignaling({ clearRetained: true, silent: true });
     });
 
     showLobbyPanel('idle');
@@ -2040,6 +2110,16 @@ function applyInviteFromLink(token) {
     elements.screens.menu.style.display = 'flex';
 
     if (p2p.active || p2p.connection) leaveP2PSession({ silent: true });
+
+    // A 6-character code (or #p2p=CODE link) joins an online room directly.
+    const roomCode = normalizeRoomCode(cleanToken);
+    if (isValidRoomCode(roomCode) && !cleanToken.startsWith(SIGNAL_PREFIX)) {
+        const roomInput = document.getElementById('p2p-room-input');
+        if (roomInput) roomInput.value = roomCode;
+        readLobbyIdentity();
+        joinRoomWithSignaling(roomCode);
+        return;
+    }
 
     const offerInput = document.getElementById('p2p-offer-input');
     if (offerInput) offerInput.value = cleanToken;
@@ -2091,17 +2171,39 @@ function showLobbyPanel(step) {
     const join = document.getElementById('p2p-join-panel');
     const host = document.getElementById('p2p-host-panel');
     const guest = document.getElementById('p2p-guest-panel');
+    const room = document.getElementById('p2p-room-panel');
+    const waiting = document.getElementById('p2p-waiting-panel');
     const cancel = document.getElementById('p2p-cancel-btn');
 
     if (actions) actions.classList.toggle('hidden', step !== 'idle');
     if (join) join.classList.toggle('hidden', step !== 'join');
     if (host) host.classList.toggle('hidden', step !== 'host');
     if (guest) guest.classList.toggle('hidden', step !== 'guest');
+    if (room) room.classList.toggle('hidden', step !== 'room');
+    if (waiting) waiting.classList.toggle('hidden', step !== 'waiting');
     if (cancel) cancel.classList.toggle('hidden', step === 'idle');
     updateLobbyInputsEnabled(step === 'idle' || step === 'join');
+    const roomControlsEnabled = step === 'idle' && !p2p.active;
+    const roomCreateBtn = document.getElementById('p2p-room-create-btn');
+    const roomJoinBtn = document.getElementById('p2p-room-join-btn');
+    const roomInput = document.getElementById('p2p-room-input');
+    if (roomCreateBtn) roomCreateBtn.disabled = !roomControlsEnabled;
+    if (roomJoinBtn) roomJoinBtn.disabled = !roomControlsEnabled;
+    if (roomInput) roomInput.disabled = !roomControlsEnabled;
+    updatePeersListState();
+}
+
+function setWaitingPanel(title, text, label) {
+    const titleEl = document.getElementById('p2p-waiting-title');
+    const textEl = document.getElementById('p2p-waiting-text');
+    const labelEl = document.getElementById('p2p-waiting-label');
+    if (titleEl) titleEl.textContent = title || '';
+    if (textEl) textEl.textContent = text || '';
+    if (labelEl) labelEl.textContent = label || 'Connexion en cours…';
 }
 
 function resetP2PLobby({ closeConnection = false } = {}) {
+    cancelRoomSignaling({ clearRetained: true });
     if (closeConnection) destroyConnection();
     p2p.role = null;
     p2p.inRoom = false;
@@ -2123,10 +2225,14 @@ function resetP2PLobby({ closeConnection = false } = {}) {
     clearField('p2p-answer-output');
     clearField('p2p-offer-input');
     clearField('p2p-answer-input');
+    clearField('p2p-room-link');
+    const codeEl = document.getElementById('p2p-room-code');
+    if (codeEl) codeEl.textContent = '------';
 
     updateLobbyInputsEnabled(true);
     showLobbyPanel('idle');
     setLobbyStatus('');
+    publishPresence();
 }
 
 function destroyConnection() {
@@ -2179,17 +2285,7 @@ async function handleCreateInvitation() {
     });
 
     p2p.lobbyBusy = true;
-    p2p.role = 'host';
-    p2p.inRoom = true;
-    p2p.pendingConfig = config;
-    p2p.chosenHostColor = resolveHostColor();
-    p2p.hostColor = p2p.chosenHostColor;
-    p2p.localName = localName;
-    p2p.helloName = '';
-    p2p.startIssued = false;
-    p2p.gameId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    p2p.active = false;
-    p2p.connected = false;
+    prepareHostSession(localName, config);
 
     showLobbyPanel('host');
     const linkOutput = document.getElementById('p2p-link-output');
@@ -2300,11 +2396,804 @@ async function handleConnectAnswer() {
     }
 }
 
+function prepareHostSession(localName, config) {
+    p2p.role = 'host';
+    p2p.inRoom = true;
+    p2p.pendingConfig = config;
+    p2p.chosenHostColor = resolveHostColor();
+    p2p.hostColor = p2p.chosenHostColor;
+    p2p.localName = localName;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.gameId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    p2p.active = false;
+    p2p.connected = false;
+}
+
+// ===================================================================
+// ONLINE SIGNALLING — presence, direct challenges and 6-char rooms
+// ===================================================================
+
+function getOrCreateClientId() {
+    try {
+        const existing = sessionStorage.getItem('dfwchess_client_id');
+        if (existing && /^[A-Za-z0-9_-]{4,40}$/.test(existing)) return existing;
+    } catch (_) { /* storage may be unavailable */ }
+    const id = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 32);
+    try { sessionStorage.setItem('dfwchess_client_id', id); } catch (_) { }
+    return id;
+}
+
+function ensureSignaling() {
+    if (p2p.signaling) return p2p.signaling;
+    if (!P2PSignalingClient.isSupported()) {
+        p2p.sigState = 'unsupported';
+        updateSignalingUI();
+        return null;
+    }
+    if (!p2p.clientId) p2p.clientId = getOrCreateClientId();
+
+    const client = new P2PSignalingClient({
+        clientId: p2p.clientId,
+        willTopic: presenceTopic(p2p.clientId),
+        willPayload: '',
+        keepAlive: 30
+    });
+    p2p.signaling = client;
+    client.addEventListener('status', onSignalingStatus);
+    client.addEventListener('message', onSignalingMessage);
+    client.subscribe([presenceWildcardTopic(), inviteTopic(p2p.clientId)]);
+    client.connect();
+    startPeerTimers();
+    return client;
+}
+
+function waitForSignaling(timeoutMs = 12_000) {
+    const client = ensureSignaling();
+    if (!client) return Promise.resolve(null);
+    if (client.state === 'connected') return Promise.resolve(client);
+    return new Promise((resolve) => {
+        let timer = null;
+        const finish = (ok) => {
+            clearTimeout(timer);
+            client.removeEventListener('status', onStatus);
+            resolve(ok ? client : null);
+        };
+        const onStatus = (e) => {
+            const state = e.detail?.state;
+            if (state === 'connected') finish(true);
+            else if (state === 'closed') finish(false);
+        };
+        client.addEventListener('status', onStatus);
+        timer = setTimeout(() => finish(false), timeoutMs);
+    });
+}
+
+function startPeerTimers() {
+    if (p2p.presenceTimer) return;
+    p2p.presenceTimer = setInterval(() => {
+        if (p2p.signaling?.state === 'connected') {
+            publishPresence();
+            // Keep the room offer fresh so late joiners never see a stale timestamp.
+            if (p2p.role === 'host' && p2p.roomCode && p2p.lobbyStep === 'room') publishRoomOffer();
+        }
+        if (prunePeers()) updatePeersListState();
+    }, PRESENCE_HEARTBEAT_MS);
+    p2p.pruneTimer = setInterval(() => {
+        if (prunePeers()) updatePeersListState();
+    }, PEER_PRUNE_MS);
+}
+
+function currentPresenceName() {
+    const input = document.getElementById('p2p-name-input');
+    const name = sanitizeName(input?.value || p2p.localName, 'Joueur');
+    return name || 'Joueur';
+}
+
+function publishPresence() {
+    const client = p2p.signaling;
+    if (!client || client.state !== 'connected' || !p2p.clientId) return;
+    const status = p2p.active ? 'playing' : (p2p.inRoom ? 'busy' : 'online');
+    const payload = JSON.stringify({
+        v: 1,
+        name: currentPresenceName(),
+        status,
+        ts: Date.now()
+    });
+    client.publish(presenceTopic(p2p.clientId), payload, { retain: true });
+}
+
+function clearOwnPresence() {
+    const client = p2p.signaling;
+    if (!client || !p2p.clientId) return;
+    if (client.state === 'connected') {
+        client.publish(presenceTopic(p2p.clientId), '', { retain: true });
+    }
+}
+
+function onSignalingStatus(event) {
+    const state = event.detail?.state || 'idle';
+    p2p.sigState = state;
+    updateSignalingUI();
+    if (state === 'connected') {
+        publishPresence();
+        if (p2p.role === 'host' && p2p.roomCode && p2p.roomOfferToken) publishRoomOffer();
+        if (p2p.role === 'guest' && p2p.roomCode && !p2p.roomAnswered) {
+            const client = p2p.signaling;
+            if (client && Array.isArray(p2p.roomTopics)) client.subscribe(p2p.roomTopics);
+            publishRoomJoin(p2p.roomCode);
+        }
+        if (p2p.lobbyStep === 'idle' && p2p.roomCode) {
+            const client = p2p.signaling;
+            if (client && Array.isArray(p2p.roomTopics)) client.subscribe(p2p.roomTopics);
+        }
+    }
+    renderPeers();
+}
+
+function updateSignalingUI() {
+    const textEl = document.getElementById('p2p-signaling-text');
+    const bar = document.getElementById('p2p-signaling-bar');
+    const state = p2p.sigState;
+    if (bar) {
+        bar.classList.toggle('connected', state === 'connected');
+        bar.classList.toggle('connecting', state === 'connecting' || state === 'reconnecting');
+        bar.classList.toggle('offline', state === 'closed' || state === 'unsupported');
+    }
+    if (textEl) {
+        textEl.textContent = state === 'connected'
+            ? 'Réseau en ligne connecté'
+            : state === 'connecting'
+                ? 'Connexion au réseau en ligne…'
+                : state === 'reconnecting'
+                    ? 'Reconnexion au réseau en ligne…'
+                    : state === 'unsupported'
+                        ? 'Signaling indisponible sur ce navigateur'
+                        : state === 'closed'
+                            ? 'Hors ligne'
+                            : 'Connexion au réseau en ligne…';
+    }
+    const countEl = document.getElementById('p2p-online-count');
+    if (countEl) countEl.textContent = `${p2p.peers.size} en ligne`;
+    renderPeers();
+}
+
+function prunePeers() {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, peer] of p2p.peers) {
+        if (now - peer.lastSeen > PEER_TTL_MS) {
+            p2p.peers.delete(id);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+function updatePeersListState() {
+    const list = document.getElementById('p2p-peers-list');
+    if (!list) return;
+    const busy = p2p.active || p2p.inRoom || p2p.lobbyBusy || p2p.sigState !== 'connected';
+    list.querySelectorAll('[data-challenge]').forEach(btn => {
+        btn.disabled = busy;
+        btn.title = busy ? 'Indisponible pendant une invitation ou une partie' : 'Défier cet adversaire';
+    });
+}
+
+function renderPeers() {
+    const list = document.getElementById('p2p-peers-list');
+    if (!list || !document.body.contains(list)) return;
+    prunePeers();
+    const peers = Array.from(p2p.peers.values()).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    list.innerHTML = '';
+    if (!peers.length) {
+        const empty = document.createElement('div');
+        empty.className = 'p2p-peers-empty';
+        empty.textContent = p2p.sigState === 'connected'
+            ? 'Personne en ligne pour l’instant. Créez un salon à code pour inviter un ami.'
+            : 'Connexion au réseau en ligne…';
+        list.appendChild(empty);
+    } else {
+        const busy = p2p.active || p2p.inRoom || p2p.lobbyBusy || p2p.sigState !== 'connected';
+        for (const peer of peers) {
+            const row = document.createElement('div');
+            row.className = 'p2p-peer';
+
+            const dot = document.createElement('span');
+            dot.className = 'p2p-peer-dot' + (peer.status === 'online' ? ' online' : '');
+            row.appendChild(dot);
+
+            const name = document.createElement('span');
+            name.className = 'p2p-peer-name';
+            name.textContent = peer.name;
+            row.appendChild(name);
+
+            const status = document.createElement('span');
+            status.className = 'p2p-peer-status';
+            status.textContent = peer.status === 'online' ? 'En ligne' : 'En partie';
+            row.appendChild(status);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'p2p-peer-challenge';
+            btn.dataset.challenge = peer.id;
+            btn.textContent = 'Défier';
+            btn.disabled = busy;
+            if (busy) btn.title = 'Indisponible pendant une invitation ou une partie';
+            row.appendChild(btn);
+
+            list.appendChild(row);
+        }
+    }
+    const countEl = document.getElementById('p2p-online-count');
+    if (countEl) countEl.textContent = `${peers.length} en ligne`;
+}
+
+function parseSignalPayload(payload) {
+    if (typeof payload !== 'string' || !payload || payload.length > MAX_SIGNAL_PAYLOAD) return null;
+    try {
+        const data = JSON.parse(payload);
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function onSignalingMessage(event) {
+    const topic = event.detail?.topic;
+    const payload = event.detail?.payload;
+    if (typeof topic !== 'string') return;
+
+    const presenceId = clientIdFromPresenceTopic(topic);
+    if (presenceId) {
+        handlePresenceMessage(presenceId, payload, event.detail?.retain);
+        return;
+    }
+    if (p2p.clientId && topic === inviteTopic(p2p.clientId)) {
+        handleInviteTopicMessage(payload);
+        return;
+    }
+    const room = parseRoomTopic(topic);
+    if (room) handleRoomTopicMessage(room, payload);
+}
+
+function handlePresenceMessage(clientId, payload, retained) {
+    if (!clientId || clientId === p2p.clientId) return;
+    if (typeof payload !== 'string' || !payload) {
+        // Retained beacon was cleared (player went offline).
+        if (p2p.peers.delete(clientId)) renderPeers();
+        return;
+    }
+    const msg = parseSignalPayload(payload);
+    if (!msg) return;
+    const ts = Number(msg.ts);
+    const now = Date.now();
+    if (!Number.isFinite(ts) || now - ts > PEER_TTL_MS || ts - now > 120_000) {
+        if (p2p.peers.delete(clientId)) renderPeers();
+        return;
+    }
+    const name = sanitizeName(msg.name, 'Joueur');
+    const status = msg.status === 'online' || msg.status === 'playing' || msg.status === 'busy'
+        ? (msg.status === 'online' ? 'online' : 'playing')
+        : 'online';
+    p2p.peers.set(clientId, { id: clientId, name, lastSeen: ts, status, retained: Boolean(retained) });
+    renderPeers();
+}
+
+// --- Direct challenges (Adversaires en ligne → Défier) ----------------------
+
+async function challengePeer(targetId) {
+    if (p2p.lobbyBusy || p2p.active || p2p.inRoom) return;
+    if (!P2PConnection.isSupported()) {
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+    const cleanTarget = sanitizeClientId(targetId);
+    const target = p2p.peers.get(cleanTarget);
+    if (!target) {
+        setLobbyStatus('Cet adversaire n’est plus en ligne.', 'error');
+        renderPeers();
+        return;
+    }
+    const client = ensureSignaling();
+    if (!client || client.state !== 'connected') {
+        setLobbyStatus('Réseau en ligne indisponible : créez un salon à code ou utilisez l’invitation manuelle.', 'error');
+        return;
+    }
+
+    readCustomTimeInputs();
+    const localName = readLobbyIdentity();
+    const config = normalizeLobbyConfig({
+        timeControl: gameSettings.timeControl,
+        customTime: gameSettings.customTime
+    });
+
+    p2p.lobbyBusy = true;
+    prepareHostSession(localName, config);
+    p2p.inviteTarget = cleanTarget;
+    p2p.remoteName = target.name;
+    showLobbyPanel('waiting');
+    setWaitingPanel(`Invitation envoyée à ${target.name}`, `Cadence : ${config.label}. En attente de sa réponse…`, 'Réponse de l’adversaire…');
+    setLobbyStatus(`Invitation envoyée à ${target.name}…`, '');
+
+    try {
+        const conn = createConnection();
+        const token = await conn.createOffer();
+        if (p2p.connection !== conn || p2p.role !== 'host' || p2p.inviteTarget !== cleanTarget) return;
+        const sent = client.publish(inviteTopic(cleanTarget), JSON.stringify({
+            v: 1,
+            type: 'offer',
+            from: { id: p2p.clientId, name: localName },
+            config,
+            hostColor: p2p.chosenHostColor,
+            token,
+            ts: Date.now()
+        }));
+        if (!sent) {
+            resetP2PLobby({ closeConnection: true });
+            setLobbyStatus('Impossible d’envoyer l’invitation : réseau en ligne interrompu.', 'error');
+            return;
+        }
+        setLobbyStatus(`Invitation envoyée à ${target.name}. En attente de sa réponse…`, '');
+    } catch (err) {
+        console.error('[P2P] challengePeer failed', err);
+        resetP2PLobby({ closeConnection: true });
+        setLobbyStatus(connectionErrorMessage(err, 'Impossible de créer l’invitation.'), 'error');
+    } finally {
+        p2p.lobbyBusy = false;
+        updatePeersListState();
+    }
+}
+
+function handleInviteTopicMessage(payload) {
+    if (typeof payload !== 'string' || !payload) return;
+    const msg = parseSignalPayload(payload);
+    if (!msg) return;
+
+    if (msg.type === 'offer') {
+        handleIncomingInvite(msg);
+    } else if (msg.type === 'answer') {
+        if (p2p.role !== 'host' || !p2p.inviteTarget || p2p.connected || p2p.active || !p2p.connection) return;
+        if (typeof msg.token !== 'string' || !msg.token.startsWith(SIGNAL_PREFIX)) return;
+        const fromId = sanitizeClientId(msg.from?.id);
+        if (fromId && fromId !== p2p.inviteTarget) return;
+        p2p.inviteTarget = null;
+        clearRetainedInvite(msg);
+        connectWithAnswerToken(msg.token, 'Adversaire trouvé : connexion…');
+    } else if (msg.type === 'decline') {
+        if (p2p.role !== 'host' || !p2p.inviteTarget) return;
+        p2p.inviteTarget = null;
+        resetP2PLobby({ closeConnection: true });
+        setLobbyStatus('Votre adversaire a refusé l’invitation.', 'error');
+    }
+}
+
+function clearRetainedInvite() {
+    // Direct invites are published without retain, so there is nothing to clear.
+}
+
+function handleIncomingInvite(msg) {
+    if (p2p.active || p2p.inRoom || p2p.lobbyBusy) return;
+    const fromId = sanitizeClientId(msg.from?.id);
+    if (!fromId || fromId === p2p.clientId) return;
+    if (typeof msg.token !== 'string' || !msg.token.startsWith(SIGNAL_PREFIX)) return;
+    const ts = Number(msg.ts);
+    if (Number.isFinite(ts) && Date.now() - ts > 30_000) return;
+    const name = sanitizeName(msg.from?.name, 'Adversaire');
+    const config = sanitizeClockConfig(msg.config || {});
+    p2p.pendingInvite = {
+        from: fromId,
+        name,
+        token: msg.token,
+        config,
+        hostColor: msg.hostColor === 'b' ? 'b' : 'w'
+    };
+    openP2PModal({
+        title: `Invitation de ${name}`,
+        text: `Cadence : ${config.label}. Acceptez-vous la partie ?`,
+        acceptText: 'Accepter',
+        declineText: 'Refuser',
+        onAccept: () => { acceptIncomingInvite(); },
+        onDecline: () => { declineIncomingInvite(); }
+    });
+}
+
+function declineIncomingInvite() {
+    const invite = p2p.pendingInvite;
+    p2p.pendingInvite = null;
+    if (!invite) return;
+    const client = p2p.signaling;
+    if (client?.state === 'connected') {
+        client.publish(inviteTopic(invite.from), JSON.stringify({
+            v: 1,
+            type: 'decline',
+            from: { id: p2p.clientId, name: currentPresenceName() },
+            ts: Date.now()
+        }));
+    }
+}
+
+async function acceptIncomingInvite() {
+    const invite = p2p.pendingInvite;
+    p2p.pendingInvite = null;
+    if (!invite || p2p.active || p2p.inRoom || p2p.lobbyBusy) return;
+    if (!P2PConnection.isSupported()) {
+        showToast('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+    const localName = readLobbyIdentity();
+    p2p.lobbyBusy = true;
+    p2p.role = 'guest';
+    p2p.inRoom = true;
+    p2p.localName = localName;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.active = false;
+    p2p.connected = false;
+    p2p.gameId = null;
+    p2p.remoteName = invite.name;
+    p2p.pendingConfig = invite.config;
+    p2p.hostColor = invite.hostColor;
+    showLobbyPanel('waiting');
+    setWaitingPanel('Invitation acceptée', `Connexion à ${invite.name}…`, 'Connexion en cours…');
+    setLobbyStatus('Connexion à votre adversaire…', '');
+    publishPresence();
+
+    try {
+        const conn = createConnection();
+        const answerToken = await conn.acceptOffer(invite.token);
+        if (p2p.connection !== conn || p2p.role !== 'guest') return;
+        const client = ensureSignaling();
+        const sent = client?.state === 'connected' && client.publish(inviteTopic(invite.from), JSON.stringify({
+            v: 1,
+            type: 'answer',
+            from: { id: p2p.clientId, name: localName },
+            token: answerToken,
+            ts: Date.now()
+        }));
+        if (!sent) {
+            resetP2PLobby({ closeConnection: true });
+            setLobbyStatus('Impossible d’envoyer la réponse : réseau en ligne interrompu.', 'error');
+            return;
+        }
+        setWaitingPanel('Invitation acceptée', `Réponse envoyée à ${invite.name}.`, 'Connexion en cours…');
+        setLobbyStatus('Réponse envoyée. Connexion en cours…', 'success');
+    } catch (err) {
+        console.error('[P2P] acceptIncomingInvite failed', err);
+        resetP2PLobby({ closeConnection: true });
+        setLobbyStatus(connectionErrorMessage(err, 'Impossible de rejoindre cette invitation.'), 'error');
+    } finally {
+        p2p.lobbyBusy = false;
+        updatePeersListState();
+    }
+}
+
+async function connectWithAnswerToken(token, statusText = 'Connexion à votre adversaire…') {
+    const conn = p2p.connection;
+    if (!conn) return;
+    setLobbyStatus(statusText, '');
+    try {
+        await conn.acceptAnswer(token);
+        if (p2p.connection !== conn) return;
+        setLobbyStatus('Connecté. Échange des informations de partie…', 'success');
+    } catch (err) {
+        console.error('[P2P] signalling acceptAnswer failed', err);
+        setLobbyStatus(connectionErrorMessage(err, 'La connexion a échoué.'), 'error');
+    }
+}
+
+// --- 6-character rooms ------------------------------------------------------
+
+function subscribeRoom(code, role) {
+    const client = p2p.signaling;
+    if (!client) return;
+    const topics = role === 'host'
+        ? [roomAnswerTopic(code), roomJoinTopic(code)]
+        : [roomOfferTopic(code)];
+    p2p.roomTopics = topics;
+    client.subscribe(topics);
+}
+
+function publishRoomOffer() {
+    const client = p2p.signaling;
+    if (!client || client.state !== 'connected') return;
+    if (p2p.role !== 'host' || !p2p.roomCode || !p2p.roomOfferToken) return;
+    const config = p2p.pendingConfig || normalizeLobbyConfig({
+        timeControl: gameSettings.timeControl,
+        customTime: gameSettings.customTime
+    });
+    client.publish(roomOfferTopic(p2p.roomCode), JSON.stringify({
+        v: 1,
+        type: 'offer',
+        from: { id: p2p.clientId, name: p2p.localName },
+        config,
+        hostColor: p2p.chosenHostColor === 'b' ? 'b' : 'w',
+        token: p2p.roomOfferToken,
+        ts: Date.now()
+    }), { retain: true });
+}
+
+function publishRoomJoin(code) {
+    const client = p2p.signaling;
+    if (!client || client.state !== 'connected') return;
+    client.publish(roomJoinTopic(code), JSON.stringify({
+        v: 1,
+        type: 'join',
+        from: { id: p2p.clientId, name: currentPresenceName() },
+        ts: Date.now()
+    }));
+}
+
+function clearRoomHash() {
+    try {
+        if (window.location.hash.startsWith('#p2p=')) {
+            const clean = window.location.pathname + window.location.search;
+            window.history.replaceState(null, '', clean);
+        }
+    } catch (_) { }
+}
+
+function cancelRoomSignaling({ clearRetained = true, silent = false } = {}) {
+    const client = p2p.signaling;
+    if (p2p.roomJoinTimer) {
+        clearInterval(p2p.roomJoinTimer);
+        p2p.roomJoinTimer = null;
+    }
+    if (clearRetained && client?.state === 'connected' && p2p.role === 'host' && p2p.roomCode && p2p.roomOfferToken) {
+        client.publish(roomOfferTopic(p2p.roomCode), '', { retain: true });
+    }
+    if (client && Array.isArray(p2p.roomTopics) && p2p.roomTopics.length) {
+        client.unsubscribe(p2p.roomTopics);
+    }
+    const hadRoom = Boolean(p2p.roomCode);
+    p2p.roomTopics = null;
+    p2p.roomCode = null;
+    p2p.roomOfferToken = null;
+    p2p.roomAnswered = false;
+    p2p.roomJoiners = new Map();
+    p2p.inviteTarget = null;
+    p2p.pendingInvite = null;
+    if (hadRoom && !silent) clearRoomHash();
+}
+
+async function handleCreateRoom() {
+    if (p2p.lobbyBusy || p2p.active || p2p.inRoom) return;
+    if (!P2PConnection.isSupported()) {
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+    const client = ensureSignaling();
+    if (!client) {
+        setLobbyStatus('Réseau en ligne indisponible dans ce navigateur.', 'error');
+        return;
+    }
+    if (client.state !== 'connected') {
+        setLobbyStatus('Connexion au réseau en ligne…', '');
+        const ready = await waitForSignaling(8_000);
+        if (!ready) {
+            setLobbyStatus('Réseau en ligne indisponible : réessayez ou utilisez l’invitation manuelle.', 'error');
+            return;
+        }
+    }
+
+    readCustomTimeInputs();
+    const localName = readLobbyIdentity();
+    const config = normalizeLobbyConfig({
+        timeControl: gameSettings.timeControl,
+        customTime: gameSettings.customTime
+    });
+    const code = generateRoomCode();
+
+    p2p.lobbyBusy = true;
+    prepareHostSession(localName, config);
+    p2p.roomCode = code;
+    p2p.roomAnswered = false;
+    p2p.roomJoiners = new Map();
+    p2p.inviteTarget = null;
+
+    const codeEl = document.getElementById('p2p-room-code');
+    if (codeEl) codeEl.textContent = code;
+    const linkEl = document.getElementById('p2p-room-link');
+    if (linkEl) linkEl.value = buildRoomLink(window.location.href, code);
+
+    showLobbyPanel('room');
+    setLobbyStatus(`Salon ${code} créé. En attente d’un adversaire…`, '');
+    subscribeRoom(code, 'host');
+    publishPresence();
+    try { window.history.replaceState(null, '', `#p2p=${code}`); } catch (_) { }
+
+    try {
+        const conn = createConnection();
+        const token = await conn.createOffer();
+        if (p2p.connection !== conn || p2p.role !== 'host' || p2p.roomCode !== code) return;
+        p2p.roomOfferToken = token;
+        publishRoomOffer();
+    } catch (err) {
+        console.error('[P2P] handleCreateRoom failed', err);
+        resetP2PLobby({ closeConnection: true });
+        setLobbyStatus(connectionErrorMessage(err, 'Impossible de créer le salon.'), 'error');
+    } finally {
+        p2p.lobbyBusy = false;
+        updatePeersListState();
+    }
+}
+
+async function joinRoomWithSignaling(rawCode) {
+    if (p2p.lobbyBusy || p2p.active || p2p.inRoom) return;
+    const code = normalizeRoomCode(rawCode);
+    const roomInput = document.getElementById('p2p-room-input');
+    if (roomInput && roomInput.value !== code) roomInput.value = code;
+    if (!isValidRoomCode(code)) {
+        setLobbyStatus('Entrez un code de salon à 6 caractères (lettres majuscules et chiffres).', 'error');
+        roomInput?.focus();
+        return;
+    }
+    if (!P2PConnection.isSupported()) {
+        setLobbyStatus('WebRTC n’est pas disponible dans ce navigateur.', 'error');
+        return;
+    }
+    const client = ensureSignaling();
+    if (!client) {
+        setLobbyStatus('Réseau en ligne indisponible dans ce navigateur.', 'error');
+        return;
+    }
+    if (client.state !== 'connected') {
+        setLobbyStatus(`Connexion au réseau pour rejoindre le salon ${code}…`, '');
+        const ready = await waitForSignaling(8_000);
+        if (!ready) {
+            setLobbyStatus('Réseau en ligne indisponible : réessayez ou utilisez l’invitation manuelle.', 'error');
+            return;
+        }
+    }
+    handleJoinRoom(code);
+}
+
+function handleJoinRoom(code) {
+    if (p2p.lobbyBusy || p2p.active || p2p.inRoom) return;
+    const client = p2p.signaling;
+    if (!client || client.state !== 'connected') {
+        setLobbyStatus('Réseau en ligne indisponible : réessayez dans un instant.', 'error');
+        return;
+    }
+    const localName = readLobbyIdentity();
+    p2p.role = 'guest';
+    p2p.inRoom = true;
+    p2p.roomCode = code;
+    p2p.roomAnswered = false;
+    p2p.roomOfferToken = null;
+    p2p.roomJoinedAt = Date.now();
+    p2p.localName = localName;
+    p2p.helloName = '';
+    p2p.startIssued = false;
+    p2p.active = false;
+    p2p.connected = false;
+    p2p.gameId = null;
+
+    showLobbyPanel('waiting');
+    setWaitingPanel(`Salon ${code}`, 'Recherche de l’hôte du salon…', 'En attente de l’hôte…');
+    setLobbyStatus(`Connexion au salon ${code}…`, '');
+    publishPresence();
+
+    subscribeRoom(code, 'guest');
+    publishRoomJoin(code);
+
+    if (p2p.roomJoinTimer) clearInterval(p2p.roomJoinTimer);
+    p2p.roomJoinTimer = setInterval(() => {
+        if (p2p.role !== 'guest' || p2p.roomCode !== code || p2p.roomAnswered || p2p.connected) {
+            clearInterval(p2p.roomJoinTimer);
+            p2p.roomJoinTimer = null;
+            return;
+        }
+        if (Date.now() - p2p.roomJoinedAt > 30_000) {
+            clearInterval(p2p.roomJoinTimer);
+            p2p.roomJoinTimer = null;
+            resetP2PLobby({ closeConnection: true });
+            setLobbyStatus(`Aucun hôte trouvé pour le salon ${code}. Vérifiez le code puis réessayez.`, 'error');
+            return;
+        }
+        publishRoomJoin(code);
+        const st = p2p.signaling;
+        if (st && st.state === 'connected' && Array.isArray(p2p.roomTopics)) st.subscribe(p2p.roomTopics);
+    }, 2000);
+}
+
+function handleRoomTopicMessage(room, payload) {
+    if (!p2p.roomCode || room.code !== p2p.roomCode) return;
+    if (typeof payload !== 'string' || !payload) return;
+    const msg = parseSignalPayload(payload);
+    if (!msg) return;
+
+    if (room.kind === 'join') {
+        if (p2p.role !== 'host' || !p2p.roomOfferToken || !p2p.connection) return;
+        const fromId = sanitizeClientId(msg.from?.id);
+        if (!fromId || fromId === p2p.clientId) return;
+        const joiner = sanitizeName(msg.from?.name, 'Adversaire');
+        p2p.roomJoiners.set(fromId, joiner);
+        publishRoomOffer();
+        if (p2p.lobbyStep === 'room') setLobbyStatus(`${joiner} arrive dans le salon…`, 'success');
+        return;
+    }
+
+    if (room.kind === 'offer') {
+        if (p2p.role !== 'guest' || p2p.roomAnswered || p2p.connected) return;
+        const fromId = sanitizeClientId(msg.from?.id);
+        if (!fromId || fromId === p2p.clientId) return;
+        if (typeof msg.token !== 'string' || !msg.token.startsWith(SIGNAL_PREFIX)) return;
+        const ts = Number(msg.ts);
+        if (Number.isFinite(ts) && Date.now() - ts > ROOM_OFFER_MAX_AGE_MS) return;
+        acceptRoomOffer(room.code, msg, fromId);
+        return;
+    }
+
+    if (room.kind === 'answer') {
+        if (p2p.role !== 'host' || !p2p.roomOfferToken || !p2p.connection || p2p.connected || p2p.active) return;
+        if (typeof msg.token !== 'string' || !msg.token.startsWith(SIGNAL_PREFIX)) return;
+        const fromId = sanitizeClientId(msg.from?.id);
+        if (fromId && fromId === p2p.clientId) return;
+        p2p.roomAnswered = true;
+        if (p2p.roomJoinTimer) {
+            clearInterval(p2p.roomJoinTimer);
+            p2p.roomJoinTimer = null;
+        }
+        // Remove the retained offer now that a guest answered.
+        const client = p2p.signaling;
+        if (client?.state === 'connected') {
+            client.publish(roomOfferTopic(p2p.roomCode), '', { retain: true });
+        }
+        p2p.roomOfferToken = null;
+        connectWithAnswerToken(msg.token, 'Adversaire trouvé : connexion…');
+    }
+}
+
+async function acceptRoomOffer(code, msg, fromId) {
+    if (p2p.role !== 'guest' || p2p.roomAnswered || p2p.roomCode !== code) return;
+    p2p.roomAnswered = true;
+    if (p2p.roomJoinTimer) {
+        clearInterval(p2p.roomJoinTimer);
+        p2p.roomJoinTimer = null;
+    }
+    const hostName = sanitizeName(msg.from?.name, 'Hôte');
+    const localName = readLobbyIdentity();
+    p2p.localName = localName;
+    p2p.remoteName = hostName;
+    p2p.pendingConfig = sanitizeClockConfig(msg.config || {});
+    p2p.hostColor = msg.hostColor === 'b' ? 'b' : 'w';
+    showLobbyPanel('waiting');
+    setWaitingPanel(`Salon ${code}`, `Hôte trouvé : ${hostName}. Connexion…`, 'Connexion en cours…');
+    setLobbyStatus(`Hôte trouvé (${hostName}). Connexion…`, 'success');
+
+    try {
+        const conn = createConnection();
+        const answerToken = await conn.acceptOffer(msg.token);
+        if (p2p.connection !== conn || p2p.role !== 'guest' || p2p.roomCode !== code) return;
+        const client = ensureSignaling();
+        const sent = client?.state === 'connected' && client.publish(roomAnswerTopic(code), JSON.stringify({
+            v: 1,
+            type: 'answer',
+            from: { id: p2p.clientId, name: localName },
+            token: answerToken,
+            ts: Date.now()
+        }));
+        if (!sent) {
+            resetP2PLobby({ closeConnection: true });
+            setLobbyStatus('Impossible de répondre à l’hôte : réseau en ligne interrompu.', 'error');
+            return;
+        }
+        setWaitingPanel(`Salon ${code}`, `Réponse envoyée à ${hostName}.`, 'Connexion en cours…');
+    } catch (err) {
+        console.error('[P2P] acceptRoomOffer failed', err);
+        resetP2PLobby({ closeConnection: true });
+        setLobbyStatus(connectionErrorMessage(err, 'Impossible de rejoindre ce salon.'), 'error');
+    }
+}
+
 // --- Connection events ------------------------------------------------------
 
 function onP2POpen() {
     p2p.connected = true;
     p2p.disconnectNotified = false;
+    if (p2p.roomCode || p2p.inviteTarget) cancelRoomSignaling({ clearRetained: true });
+    publishPresence();
     updateOnlineGameStatus();
 
     if (!p2p.active) {
@@ -3169,6 +4058,7 @@ function returnToMenu() {
 }
 
 function leaveP2PSession({ silent = true, notify = false, reason = 'left' } = {}) {
+    cancelRoomSignaling({ clearRetained: true });
     const conn = p2p.connection;
     if (notify && conn?.isOpen) {
         try {
