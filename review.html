@@ -714,6 +714,15 @@
                 </div>
                 <div class="cc-player-clock active"><i class="far fa-clock"></i><span>10:00</span></div>
             </div>
+
+            <!-- Barre de lecture mobile (miroir des contrôles desktop) -->
+            <div class="cc-mobile-nav" role="group" aria-label="Navigation dans les coups">
+                <button type="button" data-mirror="btn-first" title="Début" aria-label="Début"><i class="fas fa-step-backward"></i></button>
+                <button type="button" data-mirror="btn-prev" title="Coup précédent" aria-label="Coup précédent"><i class="fas fa-chevron-left"></i></button>
+                <button type="button" data-mirror="cc-btn-autoplay" title="Lecture automatique" aria-label="Lecture automatique"><i class="fas fa-play"></i></button>
+                <button type="button" data-mirror="btn-next" title="Coup suivant" aria-label="Coup suivant"><i class="fas fa-chevron-right"></i></button>
+                <button type="button" data-mirror="btn-last" title="Fin" aria-label="Fin"><i class="fas fa-step-forward"></i></button>
+            </div>
         </main>
 
         <!-- Panneau droit : Bilan chess.com pleine hauteur -->
@@ -919,6 +928,31 @@
                 }
                 document.getElementById('btn-next')?.click();
             });
+
+            // Barre de lecture mobile : miroir des boutons desktop (#btn-first, #btn-prev, etc.)
+            const mirrorButtons = document.querySelectorAll('.cc-mobile-nav [data-mirror]');
+            const syncMirror = () => {
+                mirrorButtons.forEach((btn) => {
+                    const source = document.getElementById(btn.dataset.mirror);
+                    if (!source) return;
+                    btn.disabled = source.disabled;
+                    const srcIcon = source.querySelector('i');
+                    const dstIcon = btn.querySelector('i');
+                    if (srcIcon && dstIcon) dstIcon.className = srcIcon.className;
+                });
+            };
+            mirrorButtons.forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const source = document.getElementById(btn.dataset.mirror);
+                    if (source && !source.disabled) source.click();
+                });
+            });
+            const desktopNav = document.querySelector('.cc-bilan-footer .cc-bilan-nav');
+            if (desktopNav) {
+                const navObserver = new MutationObserver(syncMirror);
+                navObserver.observe(desktopNav, { attributes: true, subtree: true, childList: true, attributeFilter: ['disabled', 'class'] });
+            }
+            syncMirror();
         });
     </script>
 

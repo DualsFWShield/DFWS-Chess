@@ -1495,6 +1495,11 @@ body.review-page .move-number {
     background: #4b4946 !important;
 }
 
+/* Barre de lecture mobile (miroir des contrôles desktop, visible < 1024px) */
+.cc-mobile-nav {
+    display: none;
+}
+
 .cc-bilan-status-line {
     display: flex;
     align-items: center;
@@ -1846,29 +1851,578 @@ body.learn-page #chessboard {
    Responsive Mobile & Tablette (< 1024px)
    ========================================================================== */
 @media (max-width: 1023px) {
+    html,
+    body {
+        max-width: 100%;
+        overflow-x: clip;
+    }
+
+    /* --- En-tête / rail compact sur une seule ligne --- */
+    .cc-rail,
+    .app-header {
+        --cc-mnav-btn: clamp(28px, 9vw, 38px);
+        height: 46px;
+        padding: 0 6px;
+        gap: 4px;
+        box-sizing: border-box;
+    }
+
+    .app-header .brand,
+    .cc-rail .cc-rail-brand {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border-bottom: none;
+        flex-shrink: 0;
+        text-decoration: none;
+    }
+
+    .app-header .brand img,
+    .cc-rail .cc-rail-brand img {
+        width: 26px !important;
+        height: 26px !important;
+        border-radius: 6px !important;
+    }
+
+    .app-header .brand-name,
+    .app-header .nav-text {
+        display: none !important;
+    }
+
+    .cc-rail-nav,
+    .cc-rail-footer,
+    .app-header .header-nav {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 3px;
+        min-width: 0;
+    }
+
+    .app-header .header-nav {
+        flex: 1;
+        justify-content: flex-end;
+    }
+
+    .cc-rail-item,
+    .app-header .nav-link,
+    .app-header .nav-btn {
+        width: var(--cc-mnav-btn) !important;
+        height: var(--cc-mnav-btn) !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        flex: 0 1 auto;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.98rem !important;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .app-header .nav-btn#btn-dfwchess-appearance {
+        font-size: 0.76rem !important;
+    }
+
+    .cc-rail-item.active,
+    .app-header .nav-link.active {
+        background: var(--cc-hover);
+        color: #fff;
+    }
+
+    .cc-rail-spacer { display: none; }
+    .cc-rail-label { display: none; }
+
+    /* --- Page jeu / accueil --- */
     body:not(.review-page):not(.puzzle-page):not(.learn-page) {
         overflow-y: auto;
+        overflow-x: clip;
         height: auto;
+        width: 100% !important;
+        max-width: 100%;
+    }
+
+    .app-layout {
+        max-width: 100% !important;
+        width: 100% !important;
+        height: auto;
+        min-height: 100dvh;
     }
 
     .game-grid {
         grid-template-columns: 1fr !important;
         padding: 10px !important;
+        max-width: 100% !important;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    /* --- Analyse / Bilan --- */
+    body.review-page {
+        min-height: 100vh;
+        height: auto !important;
+        overflow-x: clip !important;
+        overflow-y: auto !important;
     }
 
     .cc-review-shell {
-        grid-template-columns: 1fr;
-        height: auto;
-        padding: 10px;
-        overflow: visible;
+        display: flex !important;
+        flex-direction: column;
+        align-items: stretch;
+        justify-items: stretch;
+        gap: 10px;
+        width: 100% !important;
+        max-width: 100%;
+        height: auto !important;
+        min-height: 0;
+        padding: 8px 10px 20px !important;
+        overflow: visible !important;
     }
 
     .cc-review-board-col {
-        --cc-board-size: min(92vw, 560px);
+        --cc-board-size: min(calc(100vw - 52px), 560px);
+        height: auto !important;
+        width: 100%;
+        min-width: 0;
+        justify-content: flex-start;
+        gap: 6px;
+    }
+
+    .cc-review-board-col .cc-player-bar {
+        width: 100% !important;
+        max-width: 100%;
+        padding-left: 0 !important;
+        height: 34px;
+        gap: 8px;
+    }
+
+    .cc-player-name { font-size: 0.86rem; }
+    .cc-player-avatar { width: 28px; height: 28px; font-size: 0.82rem; }
+    .cc-player-clock { min-width: 72px; padding: 4px 10px; font-size: 0.9rem; }
+
+    .cc-review-board-row {
+        width: 100% !important;
+        max-width: 100%;
+        gap: 8px;
+        align-items: stretch;
+        justify-content: center;
+    }
+
+    .cc-review-board-row .cc-eval-bar {
+        width: 22px;
+        flex: 0 0 22px;
         height: auto;
     }
 
+    .cc-eval-bar .cc-eval-score {
+        font-size: 8px;
+        letter-spacing: -0.4px;
+    }
+
+    .cc-mobile-nav {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+        width: 100%;
+        max-width: 560px;
+        margin: 2px auto 0;
+    }
+
+    .cc-mobile-nav button {
+        height: 44px;
+        border: none;
+        border-bottom: 3px solid rgba(0, 0, 0, 0.28);
+        border-radius: 8px;
+        background: var(--cc-hover);
+        color: var(--cc-text);
+        font-size: 1rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .cc-mobile-nav button:active:not(:disabled) {
+        transform: translateY(1px);
+        border-bottom-width: 1px;
+    }
+
+    .cc-mobile-nav button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    .cc-mobile-nav button[data-mirror="btn-next"] {
+        background: var(--cc-green-soft);
+        border-bottom-color: var(--cc-green-3d);
+        box-shadow: inset 0 0 0 1px rgba(129, 182, 76, 0.35);
+        color: #ffffff;
+    }
+
     .cc-bilan-panel {
-        height: auto;
+        width: 100% !important;
+        max-width: 100%;
+        height: auto !important;
+        min-height: 0;
+        overflow: visible !important;
+    }
+
+    .cc-bilan-footer .cc-bilan-nav {
+        display: none !important;
+    }
+
+    .cc-bilan-body {
+        flex: none;
+        overflow: visible;
+        padding: 8px 12px 10px;
+    }
+
+    .cc-bilan-footer {
+        padding: 10px 12px 12px;
+        border-top: none;
+        border-bottom: 1px solid var(--cc-border);
+    }
+
+    /* En mobile : CTA et statut juste sous l'en-tête Bilan, avant le coach et le graphique */
+    .cc-bilan-panel > .cc-bilan-header { order: 0; }
+    .cc-bilan-panel > .cc-bilan-footer { order: 1; }
+    .cc-bilan-panel > .cc-coach-row { order: 2; }
+    .cc-bilan-panel > .cc-eval-chart-box { order: 3; }
+    .cc-bilan-panel > .cc-bilan-tabs { order: 4; }
+    .cc-bilan-panel > .cc-bilan-body { order: 5; }
+
+    .cc-coach-row {
+        padding: 8px 12px 6px;
+        gap: 8px;
+    }
+
+    .cc-coach-avatar,
+    .cc-coach-avatar svg {
+        width: 56px;
+        height: 56px;
+    }
+
+    .cc-coach-bubble {
+        padding: 8px 10px;
+        font-size: 0.8rem;
+    }
+
+    .cc-eval-chart-box {
+        margin: 4px 12px 6px;
+    }
+
+    body.review-page #review-move-list {
+        flex: none;
+        overflow-y: visible;
+    }
+
+    /* --- Problèmes --- */
+    body.puzzle-page {
+        display: block !important;
+        width: 100% !important;
+        max-width: 100%;
+        min-height: 100vh;
+        height: auto !important;
+        padding: 0 !important;
+        overflow-x: clip !important;
+        overflow-y: auto !important;
+    }
+
+    body.puzzle-page .puzzle-container {
+        max-width: none !important;
+        width: 100% !important;
+        height: auto !important;
+        padding: 10px 10px 24px !important;
+        margin: 0 !important;
+        gap: 10px !important;
+        box-sizing: border-box;
+    }
+
+    body.puzzle-page .puzzle-header {
+        display: none !important;
+    }
+
+    body.puzzle-page .puzzle-layout {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        justify-items: stretch !important;
+        gap: 8px !important;
+        width: 100% !important;
+        height: auto !important;
+    }
+
+    body.puzzle-page .puzzle-board-area {
+        order: 0 !important;
+        width: 100%;
+        justify-content: center;
+    }
+
+    body.puzzle-page .board-wrapper {
+        width: 100% !important;
+        max-width: min(calc(100vw - 20px), 480px) !important;
+        margin: 0 auto !important;
+    }
+
+    body.puzzle-page #chessboard {
+        width: 100% !important;
+        height: auto !important;
+        max-width: 480px !important;
+        max-height: none !important;
+        aspect-ratio: 1 / 1;
+        border: none !important;
+        border-radius: 3px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35) !important;
+    }
+
+    body.puzzle-page .puzzle-side {
+        width: 100% !important;
+        height: auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 8px !important;
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        overflow: visible !important;
+    }
+
+    body.puzzle-page .puzzle-side .cc-puzzle-panel-head {
+        display: none !important;
+    }
+
+    body.puzzle-page .puzzle-side > .panel {
+        background: var(--cc-panel) !important;
+        border: 1px solid var(--cc-border) !important;
+        border-radius: 6px !important;
+        padding: 8px 12px !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        color: var(--cc-text-dim);
+    }
+
+    body.puzzle-page .puzzle-main-panel { order: 0; }
+    body.puzzle-page .puzzle-theme-panel { order: 1; }
+    body.puzzle-page .cc-puzzle-coach-panel { order: 2; }
+    body.puzzle-page .puzzle-ribbon-panel { order: 3; }
+    body.puzzle-page .puzzle-stats-panel { order: 4; }
+
+    body.puzzle-page .puzzle-theme-panel .theme-filter {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 6px;
+        padding-bottom: 2px;
+        scrollbar-width: thin;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    body.puzzle-page .theme-filter .theme-chip {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    body.puzzle-page .puzzle-meta { margin-bottom: 2px; }
+    body.puzzle-page .puzzle-title { font-size: 1rem !important; margin: 1px 0 2px !important; }
+    body.puzzle-page .puzzle-prompt { font-size: 0.86em; margin-bottom: 2px; }
+    body.puzzle-page #puzzle-feedback { min-height: 1.2em; margin-bottom: 2px; font-size: 0.86em; }
+    body.puzzle-page #puzzle-hint,
+    body.puzzle-page #puzzle-explanation { margin-bottom: 6px; }
+
+    body.puzzle-page .puzzle-controls {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+        margin-top: 8px !important;
+    }
+
+    body.puzzle-page .puzzle-controls .btn {
+        padding: 9px 6px !important;
+        font-size: 0.82rem !important;
+        justify-content: center;
+        min-width: 0;
+    }
+
+    body.puzzle-page #puzzle-next-btn {
+        padding: 10px 14px !important;
+        font-size: 0.95rem !important;
+    }
+
+    body.puzzle-page .cc-puzzle-coach-panel .cc-coach-row {
+        padding: 0 !important;
+        gap: 8px;
+    }
+
+    body.puzzle-page .cc-puzzle-coach-panel .cc-coach-avatar,
+    body.puzzle-page .cc-puzzle-coach-panel .cc-coach-avatar svg {
+        width: 54px;
+        height: 54px;
+    }
+
+    body.puzzle-page .cc-puzzle-coach-panel .cc-coach-bubble {
+        padding: 8px 10px;
+        font-size: 0.78rem;
+    }
+
+    body.puzzle-page .puzzle-ribbon-panel .cc-puzzle-ribbon-title { margin-bottom: 6px; }
+    body.puzzle-page .puzzle-stats-panel .stat-value { font-size: 1.15rem !important; }
+
+    /* --- Apprendre --- */
+    body.learn-page {
+        display: block !important;
+        width: 100% !important;
+        max-width: 100%;
+        min-height: 100vh;
+        height: auto !important;
+        padding: 0 !important;
+        overflow-x: clip !important;
+        overflow-y: auto !important;
+    }
+
+    body.learn-page .learn-container {
+        max-width: none !important;
+        width: 100% !important;
+        padding: 10px 10px 24px !important;
+        margin: 0 !important;
+        box-sizing: border-box;
+    }
+
+    body.learn-page .learn-header {
+        margin-bottom: 10px;
+        gap: 8px;
+        padding: 0 2px;
+    }
+
+    body.learn-page .learn-header h1 {
+        font-size: 1.15em !important;
+        margin: 0;
+    }
+
+    body.learn-page .learn-layout {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: 100%;
+    }
+
+    body.learn-page .learn-board-area {
+        order: -1;
+        width: 100%;
+        justify-content: center;
+        margin-bottom: 0;
+    }
+
+    body.learn-page .board-wrapper {
+        width: 100% !important;
+        max-width: min(calc(100vw - 20px), 480px) !important;
+        margin: 0 auto !important;
+    }
+
+    body.learn-page #chessboard {
+        width: 100% !important;
+        height: auto !important;
+        max-width: 480px !important;
+        max-height: none !important;
+        aspect-ratio: 1 / 1;
+        border: none !important;
+        border-radius: 3px !important;
+    }
+
+    body.learn-page .learn-lesson-area {
+        order: 0;
+        width: 100%;
+        gap: 10px;
+    }
+
+    body.learn-page .lesson-content-box {
+        padding: 12px 14px !important;
+        border-radius: 6px !important;
+    }
+
+    body.learn-page .lesson-content-box h2 {
+        font-size: 1.15em !important;
+        margin-bottom: 8px !important;
+    }
+
+    body.learn-page #lesson-objective {
+        margin-bottom: 10px;
+        padding: 8px 10px;
+        font-size: 0.9em;
+    }
+
+    body.learn-page #lesson-explanation {
+        font-size: 0.92em;
+        line-height: 1.5;
+        margin-bottom: 8px;
+        min-height: 2em;
+    }
+
+    body.learn-page .lesson-controls {
+        flex-direction: row !important;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 4px;
+    }
+
+    body.learn-page #lesson-navigation {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+
+    body.learn-page .lesson-controls button {
+        padding: 9px 13px;
+        font-size: 0.86em;
+    }
+}
+
+@media (max-width: 380px) {
+    body.learn-page .learn-header {
+        gap: 6px;
+    }
+
+    body.learn-page .learn-header h1 {
+        font-size: 0.98em !important;
+        white-space: nowrap;
+    }
+
+    body.learn-page .learn-header .btn {
+        padding: 7px 10px;
+        font-size: 0.78em;
+    }
+}
+
+@media (max-width: 420px) {
+    .fullscreen-menu {
+        padding: 10px;
+    }
+
+    .glass-panel {
+        padding: 18px 14px;
+    }
+
+    .menu-title {
+        font-size: 1.4rem;
+        margin-bottom: 14px;
+    }
+
+    .cc-summary-grid {
+        grid-template-columns: 1fr 72px 72px;
+        gap: 6px;
+    }
+
+    .cc-class-row {
+        grid-template-columns: 1fr 46px 28px 46px;
+        padding-left: 2px;
+        padding-right: 2px;
+    }
+
+    body.puzzle-page .puzzle-controls .btn {
+        font-size: 0.76rem !important;
+        padding: 9px 4px !important;
     }
 }

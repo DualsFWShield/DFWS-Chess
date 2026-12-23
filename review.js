@@ -1182,7 +1182,12 @@ function updateAnalysisDisplayForCurrentMove() {
 function goToMove(index) {
     index = Math.max(-1, Math.min(index, fullGameHistory.length - 1));
 
-    if (index === currentMoveIndex) return;
+    if (index === currentMoveIndex) {
+        // Même position (ex. import PGN alors que currentMoveIndex vaut déjà -1) :
+        // on resynchronise au moins l'état des boutons de navigation.
+        updateNavButtons();
+        return;
+    }
 
     console.log(`Navigating to move index: ${index}`);
     currentMoveIndex = index;
