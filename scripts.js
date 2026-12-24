@@ -142,6 +142,8 @@ let gameState = {
     history: [], // {fen, move}
     selectedSquare: null,
     lastMove: null,
+    premove: null, // { from, to, promotion } — coup préparé pendant le tour adverse
+    annotations: { arrows: [], squares: [], hover: null }, // clic droit (ordinateur)
     isGameOver: false,
     resultDeclared: false,
     stockfish: null,
@@ -551,6 +553,8 @@ function startGame() {
     gameState.history = [];
     gameState.lastMove = null;
     gameState.selectedSquare = null;
+    gameState.premove = null;
+    gameState.annotations = { arrows: [], squares: [], hover: null };
     gameState.increment = 0;
     gameState.tenWarned = new Set();
     gameState.offlineLastTick = Date.now();
@@ -781,6 +785,14 @@ function finalizeMove(from, to, promotion = 'q', source = 'human', remoteClock =
 
         checkGameEnd();
 
+        // Tour adverse terminé : on exécute le prémove préparé s'il est devenu légal.
+        if (!gameState.isGameOver && gameState.premove) {
+            maybeExecutePremove();
+        } else if (gameState.isGameOver && gameState.premove) {
+            gameState.premove = null;
+            renderBoard();
+        }
+
         if (source === 'human' && gameSettings.mode === 'ai' && !gameState.isGameOver) {
             scheduleBlunderCheck(fenBefore, game.fen(), move, movingColor, plyBefore + 1, gameState.generation);
         }
@@ -897,6 +909,9 @@ function setupBoardInteractions() {
     document.addEventListener('touchmove', (e) => handleInputMove(e.touches[0], e), { passive: false });
     document.addEventListener('touchend', handleInputEnd);
     board.addEventListener('contextmenu', e => e.preventDefault());
+    board.addEventListener('mousemove', handleBoardHover);
+    board.addEventListener('mouseleave', handleBoardLeave);
+    window.addEventListener('resize', () => renderAnnotations());
 }
 
 function isHumanTurnNow() {
@@ -911,14 +926,268 @@ function isHumanTurnNow() {
     return false;
 }
 
-function handleInputStart(point, originalEvent) {
-    if (gameState.isGameOver || gameState.isEngineThinking ||
-        (gameSettings.mode === 'ai-vs-ai') || !isHumanTurnNow()) return;
+function getHumanColor() {
+    if (isP2PGameActive()) return p2p.localColor;
+    if (gameSettings.mode === 'ai') return gameSettings.aiColor === 'white' ? 'b' : 'w';
+    if (gameSettings.mode === 'human' && game) return game.turn();
+    return null;
+}
 
-    const turn = game.turn();
+// Prémove : le joueur humain prépare son coup pendant le tour adverse (IA ou P2P).
+// Jamais en JcJ local (les deux joueurs sont devant le même plateau) ni en IA vs IA.
+function canPremoveNow() {
+    if (!game || gameState.isGameOver || gameState.resultDeclared) return false;
+    if (isP2PGameActive()) {
+        return p2p.connected && game.turn() === p2p.remoteColor;
+    }
+    if (gameSettings.mode === 'ai') {
+        return game.turn() !== getHumanColor();
+    }
+    return false;
+}
+
+function clearPremove() {
+    if (!gameState.premove) return;
+    gameState.premove = null;
+    renderBoard();
+}
+
+// Coups « pseudo-légaux » du joueur pour une prémove : on calcule sur une copie
+// du plateau où c'est à lui de jouer (le trait réel reviendra après le coup adverse).
+function getPremoveMoves(from) {
+    if (!game || !from) return [];
+    const piece = game.get(from);
+    if (!piece || piece.color !== getHumanColor()) return [];
+    const parts = game.fen().split(' ');
+    parts[1] = piece.color;
+    parts[3] = '-';
+    try {
+        const probe = new Chess(parts.join(' '));
+        return probe.moves({ square: from, verbose: true });
+    } catch (_) {
+        return [];
+    }
+}
+
+function attemptPremove(from, to) {
+    if (!from || !to) return;
+    const moves = getPremoveMoves(from);
+    const match = moves.find(m => m.to === to);
+    if (!match) {
+        // Coup impossible : on annule la sélection et le prémove en attente.
+        gameState.selectedSquare = null;
+        gameState.premove = null;
+        renderBoard();
+        return;
+    }
+    gameState.premove = {
+        from,
+        to,
+        promotion: match.flags.includes('p') ? 'q' : undefined
+    };
+    gameState.selectedSquare = null;
+    playSound('premove');
+    renderBoard();
+}
+
+// Appelé après le coup adverse : joue le prémove s'il est légal, sinon l'annule.
+function maybeExecutePremove() {
+    const pre = gameState.premove;
+    if (!pre) return false;
+    if (gameState.isGameOver || !isHumanTurnNow()) return false;
+    gameState.premove = null;
+    const legal = game.moves({ square: pre.from, verbose: true }).filter(m => m.to === pre.to);
+    if (legal.length) {
+        const chosen = legal.find(m => (m.promotion || 'q') === (pre.promotion || 'q')) || legal[0];
+        const move = finalizeMove(pre.from, pre.to, chosen.promotion || 'q', 'human');
+        if (move) return true;
+    }
+    playSound('illegal');
+    renderBoard();
+    return false;
+}
+
+// --- Annotations (flèches, surlignages) et survol : ordinateur uniquement ---
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let annotDrag = null;
+
+function annotationPointerEnabled() {
+    return !window.matchMedia || !window.matchMedia('(pointer: coarse)').matches;
+}
+
+function squareCoordAtPoint(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const sq = el && el.closest ? el.closest('.square') : null;
+    return sq && sq.dataset.coord && elements.board.contains(sq) ? sq.dataset.coord : null;
+}
+
+function clearAnnotations({ hover = false } = {}) {
+    const ann = gameState.annotations;
+    if (!ann) return;
+    const had = ann.arrows.length || ann.squares.length || (hover && ann.hover);
+    ann.arrows = [];
+    ann.squares = [];
+    if (hover) ann.hover = null;
+    if (had) renderAnnotations();
+}
+
+function startAnnotationDrag(point, originalEvent) {
+    if (!game || dragSource || !annotationPointerEnabled()) return;
+    const coord = squareCoordAtPoint(point.clientX, point.clientY);
+    if (!coord) return;
+    if (originalEvent) originalEvent.preventDefault();
+    annotDrag = { from: coord, to: coord };
+    gameState.annotations.hover = null;
+    renderAnnotations();
+}
+
+function finishAnnotationDrag(e) {
+    const d = annotDrag;
+    annotDrag = null;
+    if (!d) return;
+    const clientX = e.clientX || (e.changedTouches ? e.changedTouches[0].clientX : 0);
+    const clientY = e.clientY || (e.changedTouches ? e.changedTouches[0].clientY : 0);
+    const target = squareCoordAtPoint(clientX, clientY);
+    const ann = gameState.annotations;
+    if (target && target !== d.from) {
+        const idx = ann.arrows.findIndex(a => a.from === d.from && a.to === target);
+        if (idx >= 0) ann.arrows.splice(idx, 1);
+        else ann.arrows.push({ from: d.from, to: target });
+    } else if (target && target === d.from) {
+        const idx = ann.squares.indexOf(target);
+        if (idx >= 0) ann.squares.splice(idx, 1);
+        else ann.squares.push(target);
+    }
+    renderAnnotations();
+}
+
+function handleBoardHover(e) {
+    if (!annotationPointerEnabled()) return;
+    const ann = gameState.annotations;
+    if (dragSource || annotDrag) {
+        if (ann.hover) { ann.hover = null; renderAnnotations(); }
+        return;
+    }
+    const coord = squareCoordAtPoint(e.clientX, e.clientY);
+    if (coord === ann.hover) return;
+    ann.hover = coord;
+    renderAnnotations();
+}
+
+function handleBoardLeave() {
+    if (annotDrag) return;
+    const ann = gameState.annotations;
+    if (ann.hover) {
+        ann.hover = null;
+        renderAnnotations();
+    }
+}
+
+function coordToCell(coord) {
+    const file = coord.charCodeAt(0) - 97;
+    const rank = parseInt(coord[1], 10);
+    const flipped = boardConfig.orientation === 'black';
+    return {
+        col: flipped ? 7 - file : file,
+        row: flipped ? rank - 1 : 8 - rank
+    };
+}
+
+function arrowPoints(from, to) {
+    const a = coordToCell(from);
+    const b = coordToCell(to);
+    const x1 = a.col * 100 + 50, y1 = a.row * 100 + 50;
+    const x2 = b.col * 100 + 50, y2 = b.row * 100 + 50;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (!len) return null;
+    const ux = dx / len, uy = dy / len;
+    const px = -uy, py = ux;
+    const halfShaft = 10.9; // largeur de hampe : 21,8 % de la case
+    const headHalf = 25;    // tête large de 50 %
+    const headLen = 38;     // tête longue de 38 %
+    const bx = x2 - ux * headLen, by = y2 - uy * headLen;
+    const pts = [
+        [x1 + px * halfShaft, y1 + py * halfShaft],
+        [bx + px * halfShaft, by + py * halfShaft],
+        [bx + px * headHalf, by + py * headHalf],
+        [x2, y2],
+        [bx - px * headHalf, by - py * headHalf],
+        [bx - px * halfShaft, by - py * halfShaft],
+        [x1 - px * halfShaft, y1 - py * halfShaft]
+    ];
+    return pts.map(p => `${p[0].toFixed(2)},${p[1].toFixed(2)}`).join(' ');
+}
+
+function renderAnnotations() {
+    const under = elements.board && elements.board.querySelector('svg.cc-arrows:not(.cc-arrows-top)');
+    const top = elements.board && elements.board.querySelector('svg.cc-arrows-top');
+    if (!under || !top) return;
+    while (under.firstChild) under.removeChild(under.firstChild);
+    while (top.firstChild) top.removeChild(top.firstChild);
+    const ann = gameState.annotations;
+    const add = (svg, tag, attrs) => {
+        const el = document.createElementNS(SVG_NS, tag);
+        Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
+        svg.appendChild(el);
+        return el;
+    };
+    ann.squares.forEach(coord => {
+        const { col, row } = coordToCell(coord);
+        add(under, 'rect', {
+            x: col * 100, y: row * 100, width: 100, height: 100,
+            fill: 'rgba(235, 97, 80, 0.8)'
+        });
+    });
+    const drawArrow = (from, to) => {
+        if (!from || !to || from === to) return;
+        const points = arrowPoints(from, to);
+        if (!points) return;
+        add(top, 'polygon', { points, fill: 'rgba(255, 194, 34, 0.9)' });
+    };
+    ann.arrows.forEach(a => drawArrow(a.from, a.to));
+    if (annotDrag && annotDrag.to && annotDrag.to !== annotDrag.from) {
+        drawArrow(annotDrag.from, annotDrag.to);
+    }
+    // Cadre de survol cyan (comme chess.com), masqué pendant un glisser.
+    if (ann.hover && !dragSource && !annotDrag) {
+        const { col, row } = coordToCell(ann.hover);
+        const inset = 2.75;
+        add(under, 'rect', {
+            x: col * 100 + inset, y: row * 100 + inset,
+            width: 100 - inset * 2, height: 100 - inset * 2,
+            fill: 'none', stroke: '#42deff', 'stroke-width': 5.5,
+            'stroke-linejoin': 'miter'
+        });
+    }
+}
+
+function handleInputStart(point, originalEvent) {
+    if (!game || !point || gameState.isGameOver || gameSettings.mode === 'ai-vs-ai') return;
+
+    // Pour la souris, le listener transmet directement l'événement comme `point`
+    // (originalEvent est alors absent) ; pour le tactile, originalEvent est le TouchEvent.
+    const evt = originalEvent || point;
+
+    // Clic droit (souris uniquement) : flèche glissée ou surlignage de case.
+    if (evt && evt.type === 'mousedown' && evt.button === 2) {
+        startAnnotationDrag(point, evt);
+        return;
+    }
+    if (evt && evt.button !== undefined && evt.button !== 0) return;
+
+    const humanTurn = isHumanTurnNow();
+    const premoveTurn = !humanTurn && canPremoveNow();
+    if (!humanTurn && !premoveTurn) return;
+    if (humanTurn && gameState.isEngineThinking) return;
+
+    const turn = humanTurn ? game.turn() : getHumanColor();
 
     const squareEl = document.elementFromPoint(point.clientX, point.clientY)?.closest('.square');
     if (!squareEl) return;
+
+    // Un clic gauche efface les annotations (flèches / cases surlignées).
+    clearAnnotations();
 
     const coord = squareEl.dataset.coord;
     const piece = game.get(coord);
@@ -934,18 +1203,37 @@ function handleInputStart(point, originalEvent) {
         // Évite le clic synthétique après un appui tactile : sinon il tombe sur
         // la modale de promotion qui vient de s'ouvrir et la referme aussitôt.
         if (originalEvent) originalEvent.preventDefault();
-        attemptMove(gameState.selectedSquare, coord);
+        const selected = gameState.selectedSquare;
+        if (humanTurn) attemptMove(selected, coord);
+        else attemptPremove(selected, coord);
         clearDrag();
+    } else if (!humanTurn && gameState.premove) {
+        // Clic ailleurs pendant le tour adverse : annule le prémove en attente.
+        clearPremove();
     }
 }
 
 function handleInputMove(point, originalEvent) {
+    if (annotDrag) {
+        if (originalEvent) originalEvent.preventDefault();
+        const coord = squareCoordAtPoint(point.clientX, point.clientY);
+        if (coord && coord !== annotDrag.to) {
+            annotDrag.to = coord;
+            renderAnnotations();
+        }
+        return;
+    }
     if (!dragSource || !draggedPieceEl) return;
     if (originalEvent) originalEvent.preventDefault();
     updateDraggedPiece(point.clientX, point.clientY);
 }
 
 function handleInputEnd(e) {
+    if (annotDrag) {
+        finishAnnotationDrag(e);
+        return;
+    }
+    if (e.type === 'mouseup' && e.button !== 0) return;
     if (!dragSource) return;
     const clientX = e.clientX || (e.changedTouches ? e.changedTouches[0].clientX : 0);
     const clientY = e.clientY || (e.changedTouches ? e.changedTouches[0].clientY : 0);
@@ -1008,12 +1296,21 @@ function renderBoard() {
     const cols = isFlipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
+    // Prémove affiché : la pièce apparaît sur sa case d'arrivée, origine et
+    // destination sont teintées en saumon (la pièce n'est pas réellement déplacée).
+    const premove = gameState.premove;
+    const premovePiece = premove ? game.get(premove.from) : null;
+    const activePremove = premove && premovePiece && premovePiece.color === getHumanColor()
+        ? premove
+        : null;
+
     rows.forEach(r => {
         cols.forEach(c => {
             const square = document.createElement('div');
             const alg = files[c] + (r + 1);
             const isLight = (r + c) % 2 !== 0;
-            square.className = `square ${isLight ? 'light' : 'dark'}`;
+            const isPremoveSquare = activePremove && (alg === activePremove.from || alg === activePremove.to);
+            square.className = `square ${isLight ? 'light' : 'dark'}${isPremoveSquare ? ' premove' : ''}`;
             square.dataset.coord = alg;
 
             // Coordinate labels - Premium styling
@@ -1054,7 +1351,11 @@ function renderBoard() {
                 square.appendChild(file);
             }
 
-            const piece = game.get(alg);
+            let piece = game.get(alg);
+            if (activePremove) {
+                if (alg === activePremove.from) piece = null;
+                else if (alg === activePremove.to) piece = premovePiece;
+            }
             if (piece) {
                 const pDiv = document.createElement('div');
                 pDiv.className = 'piece';
@@ -1065,6 +1366,19 @@ function renderBoard() {
         });
     });
 
+    // Calques SVG des annotations : surlignages et survol sous les pièces,
+    // flèches au-dessus (comme sur chess.com).
+    if (annotationPointerEnabled()) {
+        ['cc-arrows', 'cc-arrows cc-arrows-top'].forEach(cls => {
+            const svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('class', cls);
+            svg.setAttribute('viewBox', '0 0 800 800');
+            svg.setAttribute('preserveAspectRatio', 'none');
+            svg.setAttribute('aria-hidden', 'true');
+            boardEl.appendChild(svg);
+        });
+    }
+
     if (gameState.lastMove) {
         highlightSquare(gameState.lastMove.from, false, 'last-move');
         highlightSquare(gameState.lastMove.to, false, 'last-move');
@@ -1073,6 +1387,7 @@ function renderBoard() {
         highlightSquare(gameState.selectedSquare, false, 'selected');
         showLegalMoves(gameState.selectedSquare);
     }
+    renderAnnotations();
 }
 
 function highlightSquare(coord, clean = false, className = 'selected') {
@@ -1081,9 +1396,15 @@ function highlightSquare(coord, clean = false, className = 'selected') {
     if (sq) sq.classList.add(className);
 }
 
-function showLegalMoves(source) {
+function showLegalMoves(source, movesOverride = null) {
     document.querySelectorAll('.square.highlight, .square.capture').forEach(el => el.classList.remove('highlight', 'capture'));
-    const moves = game.moves({ square: source, verbose: true });
+    let moves = movesOverride;
+    if (!moves) {
+        const piece = game.get(source);
+        moves = (piece && piece.color !== game.turn())
+            ? getPremoveMoves(source)
+            : game.moves({ square: source, verbose: true });
+    }
     moves.forEach(m => {
         const sq = document.querySelector(`.square[data-coord="${m.to}"]`);
         if (sq) sq.classList.add(m.flags.includes('c') || m.flags.includes('e') ? 'capture' : 'highlight');
@@ -1093,6 +1414,11 @@ function showLegalMoves(source) {
 function attemptMove(from, to) {
     const piece = game.get(from);
     if (!piece) return;
+    if (piece.color !== game.turn()) {
+        // Tour adverse : le coup est préparé comme prémove.
+        attemptPremove(from, to);
+        return;
+    }
     if (piece.type === 'p' && ((piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1'))) {
         showPromotionModal(piece.color, (promoType) => finalizeMove(from, to, promoType));
         return;
@@ -1162,6 +1488,10 @@ function endGame(winner, reason, options = {}) {
     if (gameState.resultDeclared) return;
     gameState.resultDeclared = true;
     gameState.isGameOver = true;
+    if (gameState.premove) {
+        gameState.premove = null;
+        renderBoard();
+    }
 
     const online = isP2PGameActive();
     let localColor = null;
@@ -1285,12 +1615,14 @@ function undoMove() {
     gameState.engineFen = null;
     cancelBlunderCheck();
     cancelLaserEffect();
+    gameState.premove = null;
+    gameState.selectedSquare = null;
+    clearAnnotations();
     if (gameSettings.mode === 'human' && (gameSettings.autoFlip || gameSettings.tableMode)) {
         boardConfig.orientation = game.turn() === 'w' ? 'white' : 'black';
     }
     applyPlayerIdentityUI();
     renderBoard();
-    gameState.selectedSquare = null;
     updateUI();
     updateControlsState();
     checkEngineTurn();
