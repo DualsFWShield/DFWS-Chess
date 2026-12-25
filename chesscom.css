@@ -1142,6 +1142,17 @@ body.review-page #board-overlay {
     z-index: 15;
 }
 
+body.review-page #review-arrows-overlay {
+    position: absolute;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    pointer-events: none;
+    z-index: 25;
+    overflow: visible;
+}
+
 /* Panneau Bilan à droite */
 .cc-bilan-panel {
     width: 100%;
