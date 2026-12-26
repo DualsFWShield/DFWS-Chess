@@ -767,6 +767,27 @@
                 </div>
             </div>
 
+            <!-- Barre d'action Coach (style chess.com) -->
+            <div class="cc-coach-actions" id="cc-action-bar-normal">
+                <button type="button" class="cc-action-btn cc-action-explain" id="cc-btn-explain">
+                    <span class="cc-action-ico">💡</span> Expliquer
+                </button>
+                <button type="button" class="cc-action-btn cc-action-next" id="cc-btn-coach-next">
+                    <span class="cc-action-ico">→</span> Suivant
+                </button>
+            </div>
+            <div class="cc-coach-actions" id="cc-action-bar-explain" style="display:none;">
+                <button type="button" class="cc-action-btn cc-action-explain" id="cc-btn-explain-prev" aria-label="Coup précédent">
+                    <i class="fas fa-chevron-left"></i>
+                </button>
+                <button type="button" class="cc-action-btn cc-action-next" id="cc-btn-explain-next" aria-label="Coup suivant">
+                    <i class="fas fa-chevron-right"></i>
+                </button>
+                <button type="button" class="cc-action-btn cc-action-done" id="cc-btn-explain-done">
+                    <i class="fas fa-check"></i> Compris !
+                </button>
+            </div>
+
             <!-- Graphique d'évaluation compact -->
             <div class="cc-eval-chart-box" id="eval-graph-container">
                 <canvas id="eval-chart" aria-label="Courbe d'évaluation"></canvas>
@@ -794,14 +815,7 @@
                         <span class="cc-acc-pill black" id="accuracy-black">—</span>
                     </div>
 
-                    <div id="classification-summary" class="cc-class-table" aria-live="polite">
-                        <div class="cc-class-row"><span class="cc-class-name">Excellent</span><span class="cc-class-count" style="color:#5c8bb0">0</span><span class="cc-class-badge" style="background:#5c8bb0">!</span><span class="cc-class-count" style="color:#5c8bb0">0</span></div>
-                        <div class="cc-class-row"><span class="cc-class-name">Meilleur</span><span class="cc-class-count" style="color:#81b64c">0</span><span class="cc-class-badge" style="background:#81b64c">★</span><span class="cc-class-count" style="color:#81b64c">0</span></div>
-                        <div class="cc-class-row"><span class="cc-class-name">Très bien</span><span class="cc-class-count" style="color:#96bc4b">0</span><span class="cc-class-badge" style="background:#96bc4b">✓</span><span class="cc-class-count" style="color:#96bc4b">0</span></div>
-                        <div class="cc-class-row"><span class="cc-class-name">Erreur</span><span class="cc-class-count" style="color:#e58f2a">0</span><span class="cc-class-badge" style="background:#e58f2a">?</span><span class="cc-class-count" style="color:#e58f2a">0</span></div>
-                        <div class="cc-class-row"><span class="cc-class-name">Manqué</span><span class="cc-class-count" style="color:#ee6b5b">0</span><span class="cc-class-badge" style="background:#ee6b5b">✕</span><span class="cc-class-count" style="color:#ee6b5b">0</span></div>
-                        <div class="cc-class-row"><span class="cc-class-name">Gaffe</span><span class="cc-class-count" style="color:#ca3431">0</span><span class="cc-class-badge" style="background:#ca3431">??</span><span class="cc-class-count" style="color:#ca3431">0</span></div>
-                    </div>
+                    <div id="classification-summary" class="cc-class-table" aria-live="polite"></div>
 
                     <div class="cc-summary-grid" style="margin-top:4px;">
                         <span class="cc-summary-label">Classement de la partie</span>
@@ -964,7 +978,7 @@
         window.Chess = Chess; // Expose globally if needed
     </script>
     <script src="review.js" type="module"></script>
-    <!-- stockfish.wasm.js is loaded as a worker inside review.js -->
+    <!-- stockfish-19-lite-single.js is loaded as a worker inside review.js -->
 
 </body>
 

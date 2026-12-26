@@ -30,6 +30,15 @@ import {
     sanitizeClockConfig,
     sanitizeName
 } from './p2p-core.js';
+import {
+    getDifficultyProfile,
+    parseMultiPVInfo,
+    chooseBotMove,
+    analyzePlayerGames,
+    buildCustomBotFromAnalysis,
+    fetchChesscomProfileAndGames,
+    fetchLichessProfileAndGames
+} from './bot-engine.js';
 
 // --- Game State & Configuration ---
 let game = null;
@@ -149,6 +158,9 @@ let gameState = {
     stockfish: null,
     isEngineReady: false,
     isEngineThinking: false,
+    engineCandidates: [],
+    engineDifficultyLevel: 4,
+    engineBot: null,
     generation: 0
 };
 
@@ -229,6 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
         syncSliderTrack();
         diffSlider.addEventListener('input', syncSliderTrack);
     }
+    initCustomBotsUI();
     initEngine();
     initEvaluator();
     initP2PUI();
@@ -405,28 +418,40 @@ function setupMenuListeners() {
     elements.menu.inputs.customMin?.addEventListener('change', () => readCustomTimeInputs());
     elements.menu.inputs.customInc?.addEventListener('change', () => readCustomTimeInputs());
 
-    // Difficulty Sliders
-    const diffNames = ["Débutant (Novice)", "Débutant (Apprenti)", "Débutant", "Intermédiaire (Bas)", "Intermédiaire", "Intermédiaire (Haut)", "Avancé", "Expert", "Maître", "Grand Maître"];
+    // Difficulty Sliders (with estimated Elo)
+    const updateDifficultyLabels = () => {
+        if (elements.menu.difficultyLabel) {
+            elements.menu.difficultyLabel.textContent = formatDifficultyLabel(gameSettings.difficulty);
+        }
+        if (elements.menu.aiWhiteLabel) {
+            elements.menu.aiWhiteLabel.textContent = formatDifficultyLabel(gameSettings.aiDifficultyWhite);
+        }
+        if (elements.menu.aiBlackLabel) {
+            elements.menu.aiBlackLabel.textContent = formatDifficultyLabel(gameSettings.aiDifficultyBlack);
+        }
+    };
+    updateDifficultyLabels();
 
     // Main Slider
     if (elements.menu.inputs.difficulty) {
         elements.menu.inputs.difficulty.addEventListener('input', (e) => {
-            gameSettings.difficulty = parseInt(e.target.value);
-            elements.menu.difficultyLabel.innerHTML = 'Niveau: ' + diffNames[gameSettings.difficulty - 1];
+            gameSettings.difficulty = parseInt(e.target.value, 10);
+            updateDifficultyLabels();
+            if (gameSettings.bot === 'stockfish') applyBotUI();
         });
     }
 
     // AI vs AI Sliders
     if (elements.menu.inputs.aiWhiteSlider) {
         elements.menu.inputs.aiWhiteSlider.addEventListener('input', (e) => {
-            gameSettings.aiDifficultyWhite = parseInt(e.target.value);
-            elements.menu.aiWhiteLabel.innerHTML = 'Niveau: ' + diffNames[gameSettings.aiDifficultyWhite - 1];
+            gameSettings.aiDifficultyWhite = parseInt(e.target.value, 10);
+            updateDifficultyLabels();
         });
     }
     if (elements.menu.inputs.aiBlackSlider) {
         elements.menu.inputs.aiBlackSlider.addEventListener('input', (e) => {
-            gameSettings.aiDifficultyBlack = parseInt(e.target.value);
-            elements.menu.aiBlackLabel.innerHTML = 'Niveau: ' + diffNames[gameSettings.aiDifficultyBlack - 1];
+            gameSettings.aiDifficultyBlack = parseInt(e.target.value, 10);
+            updateDifficultyLabels();
         });
     }
 
@@ -503,7 +528,7 @@ function initEngine() {
     try {
         if (typeof Worker !== 'undefined') {
             console.log('[Stockfish] Initializing engine worker...');
-            gameState.stockfish = new Worker('stockfish.wasm.js');
+            gameState.stockfish = new Worker('stockfish-19-lite-single.js');
 
             gameState.stockfish.onmessage = (e) => {
                 const msg = e.data;
@@ -516,7 +541,20 @@ function initEngine() {
                 } else if (msg === 'readyok') {
                     gameState.isEngineReady = true;
                     console.log('[Stockfish] Engine is ready!');
-                } else if (msg.startsWith('bestmove')) {
+                } else if (typeof msg === 'string' && msg.startsWith('info ')) {
+                    const parsed = parseMultiPVInfo(msg);
+                    if (parsed) {
+                        const existingIdx = gameState.engineCandidates.findIndex(c => c.multipv === parsed.multipv);
+                        if (existingIdx >= 0) {
+                            // Keep the deepest score for each PV line
+                            if (parsed.depth >= gameState.engineCandidates[existingIdx].depth) {
+                                gameState.engineCandidates[existingIdx] = parsed;
+                            }
+                        } else {
+                            gameState.engineCandidates.push(parsed);
+                        }
+                    }
+                } else if (typeof msg === 'string' && msg.startsWith('bestmove')) {
                     gameState.isEngineThinking = false;
                     const move = msg.split(' ')[1];
                     console.log('[Stockfish] Best move:', move);
@@ -852,10 +890,48 @@ function checkEngineTurn() {
                 gameState.isEngineThinking = false;
                 return;
             }
+            const activeBotObj = (gameSettings.mode === 'ai') ? getBotById(gameSettings.bot) : null;
+            const profile = getDifficultyProfile(difficultyLevel);
             gameState.engineFen = expectedFen;
+            gameState.engineCandidates = [];
+            gameState.engineDifficultyLevel = difficultyLevel;
+            gameState.engineBot = (activeBotObj && activeBotObj.isCustom) ? activeBotObj : null;
+
+            // Play custom bot opening book immediately without waiting for Stockfish
+            if (gameState.engineBot?.openingBook) {
+                const legalMoves = game.moves({ verbose: true });
+                const bookChoice = chooseBotMove({
+                    candidates: [],
+                    fallbackMove: null,
+                    legalMoves,
+                    fen: expectedFen,
+                    level: difficultyLevel,
+                    bot: gameState.engineBot,
+                    ply: gameState.history.length
+                });
+                if (bookChoice.source === 'book' && bookChoice.uci) {
+                    gameState.isEngineThinking = false;
+                    gameState.engineFen = null;
+                    const from = bookChoice.uci.substring(0, 2);
+                    const to = bookChoice.uci.substring(2, 4);
+                    const promo = bookChoice.uci.length > 4 ? bookChoice.uci[4] : 'q';
+                    finalizeMove(from, to, promo, 'engine');
+                    return;
+                }
+            }
+
+            // Configure real Stockfish 19 strength separation (Skill Level + native UCI_Elo + MultiPV)
+            const neededPV = gameState.engineBot?.style ? Math.max(profile.multiPV, 4) : profile.multiPV;
+            if (profile.uciLimitStrength && profile.uciElo) {
+                gameState.stockfish.postMessage('setoption name UCI_LimitStrength value true');
+                gameState.stockfish.postMessage(`setoption name UCI_Elo value ${Math.max(1320, Math.min(3190, profile.uciElo))}`);
+            } else {
+                gameState.stockfish.postMessage('setoption name UCI_LimitStrength value false');
+                gameState.stockfish.postMessage(`setoption name Skill Level value ${profile.skillLevel}`);
+            }
+            gameState.stockfish.postMessage(`setoption name MultiPV value ${neededPV}`);
             gameState.stockfish.postMessage(`position fen ${expectedFen}`);
-            const depth = Math.max(1, difficultyLevel * 2);
-            gameState.stockfish.postMessage(`go depth ${depth}`);
+            gameState.stockfish.postMessage(`go depth ${profile.depth}`);
         }, delay);
     }
 }
@@ -867,12 +943,29 @@ function onEngineMove(moveString) {
     // (new game, undo, mode switch).
     if (gameState.engineFen && gameState.engineFen !== game.fen()) {
         gameState.engineFen = null;
+        gameState.engineCandidates = [];
         return;
     }
+
+    const expectedFen = game.fen();
+    const legalMoves = game.moves({ verbose: true });
+    const choice = chooseBotMove({
+        candidates: gameState.engineCandidates,
+        fallbackMove: moveString,
+        legalMoves,
+        fen: expectedFen,
+        level: gameState.engineDifficultyLevel || gameSettings.difficulty,
+        bot: gameState.engineBot,
+        ply: gameState.history.length
+    });
+
     gameState.engineFen = null;
-    const from = moveString.substring(0, 2);
-    const to = moveString.substring(2, 4);
-    const promo = moveString.length > 4 ? moveString[4] : 'q';
+    gameState.engineCandidates = [];
+    const chosen = choice.uci || moveString;
+    if (!chosen || chosen === '(none)' || chosen.length < 4) return;
+    const from = chosen.substring(0, 2);
+    const to = chosen.substring(2, 4);
+    const promo = chosen.length > 4 ? chosen[4] : 'q';
 
     finalizeMove(from, to, promo, 'engine');
 }
@@ -1838,9 +1931,288 @@ function saveCorruptedBots() {
     } catch (_) { }
 }
 
+// ===================================================================
+// CUSTOM BOTS STORAGE, UI & DIFFICULTY HELPERS
+// ===================================================================
+
+const CUSTOM_BOTS_KEY = 'dfwchess_custom_bots_v1';
+let customBots = [];
+
+function formatDifficultyLabel(level) {
+    const p = getDifficultyProfile(level);
+    return `${p.name} · ~${p.elo} Elo`;
+}
+
+function loadCustomBots() {
+    try {
+        const raw = localStorage.getItem(CUSTOM_BOTS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        customBots = Array.isArray(parsed) ? parsed.filter(b => b && b.id && b.displayName) : [];
+    } catch {
+        customBots = [];
+    }
+    return customBots;
+}
+
+function saveCustomBots() {
+    try {
+        localStorage.setItem(CUSTOM_BOTS_KEY, JSON.stringify(customBots));
+    } catch (e) {
+        console.warn('[CustomBots] Unable to save to localStorage:', e);
+    }
+}
+
+function getBotById(id) {
+    if (!id) return AI_BOTS.stockfish;
+    if (AI_BOTS[id]) return AI_BOTS[id];
+    const custom = customBots.find(b => b.id === id);
+    return custom || AI_BOTS.stockfish;
+}
+
+function getBotInitials(name) {
+    const clean = String(name || '?').trim();
+    const parts = clean.split(/[\s_-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function syncDifficultySliderToLevel(level) {
+    const safeLevel = Math.max(1, Math.min(10, Math.round(Number(level) || 4)));
+    gameSettings.difficulty = safeLevel;
+    const slider = elements.menu?.inputs?.difficulty || document.getElementById('difficulty-slider');
+    if (slider) {
+        slider.value = String(safeLevel);
+        const min = Number(slider.min || 1), max = Number(slider.max || 10);
+        const pct = max > min ? ((safeLevel - min) / (max - min)) * 100 : 0;
+        slider.style.setProperty('--slider-pct', `${pct}%`);
+    }
+    const label = elements.menu?.difficultyLabel || document.getElementById('difficulty-name');
+    if (label) {
+        label.textContent = formatDifficultyLabel(safeLevel);
+    }
+}
+
+function renderCustomBotCards() {
+    const list = document.getElementById('custom-bot-list');
+    if (!list) return;
+
+    if (customBots.length === 0) {
+        list.innerHTML = '';
+        list.classList.add('hidden');
+        return;
+    }
+
+    list.classList.remove('hidden');
+    list.innerHTML = customBots.map(bot => {
+        const checked = gameSettings.bot === bot.id ? 'checked' : '';
+        const avatarHtml = bot.normalImage
+            ? `<img src="${escapeHtml(bot.normalImage)}" alt="${escapeHtml(bot.displayName)}">`
+            : `<span class="bot-avatar-initials">${escapeHtml(getBotInitials(bot.displayName))}</span>`;
+        const avatarStyle = bot.normalImage ? '' : ` style="background:${escapeHtml(bot.accentColor || '#81b64c')};"`;
+        return `
+            <label class="bot-option custom-bot-option" data-bot-id="${escapeHtml(bot.id)}">
+                <input type="radio" name="ai-bot" value="${escapeHtml(bot.id)}" ${checked}>
+                <span class="bot-card custom-bot-card">
+                    <button type="button" class="custom-bot-delete-btn" data-delete-bot="${escapeHtml(bot.id)}" title="Supprimer ${escapeHtml(bot.displayName)}" aria-label="Supprimer ${escapeHtml(bot.displayName)}">&times;</button>
+                    <span class="bot-avatar"${avatarStyle}>${avatarHtml}</span>
+                    <span class="bot-name">${escapeHtml(bot.displayName)}</span>
+                    <span class="bot-elo-badge">~${Number(bot.rating || 1200)}</span>
+                </span>
+            </label>
+        `;
+    }).join('');
+
+    list.querySelectorAll('input[name="ai-bot"]').forEach(input => {
+        input.addEventListener('change', (e) => {
+            gameSettings.bot = e.target.value;
+            const bot = getBotById(gameSettings.bot);
+            if (bot?.isCustom && bot.level) {
+                syncDifficultySliderToLevel(bot.level);
+            }
+            applyBotUI();
+        });
+    });
+
+    list.querySelectorAll('.custom-bot-delete-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const id = btn.getAttribute('data-delete-bot');
+            const target = customBots.find(b => b.id === id);
+            if (!target) return;
+            customBots = customBots.filter(b => b.id !== id);
+            saveCustomBots();
+            if (gameSettings.bot === id) {
+                gameSettings.bot = 'stockfish';
+                const sfRadio = document.querySelector('input[name="ai-bot"][value="stockfish"]');
+                if (sfRadio) sfRadio.checked = true;
+            }
+            renderCustomBotCards();
+            applyBotUI();
+            if (typeof showToast === 'function') showToast(`Bot "${target.displayName}" supprimé.`, 'info');
+        });
+    });
+}
+
+function initCustomBotsUI() {
+    loadCustomBots();
+    renderCustomBotCards();
+
+    const modal = document.getElementById('custom-bot-modal');
+    const openBtn = document.getElementById('open-custom-bot-btn');
+    const usernameInput = document.getElementById('custom-bot-username');
+    const maxGamesSelect = document.getElementById('custom-bot-max-games');
+    const analyzeBtn = document.getElementById('custom-bot-analyze-btn');
+    const statusEl = document.getElementById('custom-bot-status');
+    const previewEl = document.getElementById('custom-bot-preview');
+    const previewAvatar = document.getElementById('custom-bot-preview-avatar');
+    const previewTitle = document.getElementById('custom-bot-preview-title');
+    const previewElo = document.getElementById('custom-bot-preview-elo');
+    const previewLevel = document.getElementById('custom-bot-preview-level');
+    const previewStyle = document.getElementById('custom-bot-preview-style');
+    const previewStats = document.getElementById('custom-bot-preview-stats');
+    const previewOpenings = document.getElementById('custom-bot-preview-openings');
+    const nameInput = document.getElementById('custom-bot-name-input');
+    const saveBtn = document.getElementById('custom-bot-save-btn');
+
+    if (!modal || !openBtn) return;
+
+    let pendingAnalysis = null;
+
+    const setStatus = (msg, kind = 'info') => {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.classList.remove('hidden', 'is-error', 'is-success');
+        if (kind === 'error') statusEl.classList.add('is-error');
+        if (kind === 'success') statusEl.classList.add('is-success');
+    };
+
+    const openModal = () => {
+        modal.classList.remove('hidden');
+        if (usernameInput) setTimeout(() => usernameInput.focus(), 50);
+    };
+
+    openBtn.addEventListener('click', openModal);
+
+    const runAnalysis = async () => {
+        const username = (usernameInput?.value || '').trim();
+        if (!username) {
+            setStatus('Entrez un pseudo Chess.com ou Lichess.', 'error');
+            return;
+        }
+        const platform = document.querySelector('input[name="custom-bot-platform"]:checked')?.value || 'chesscom';
+        const maxGames = parseInt(maxGamesSelect?.value || '50', 10) || 50;
+
+        pendingAnalysis = null;
+        previewEl?.classList.add('hidden');
+        if (analyzeBtn) {
+            analyzeBtn.disabled = true;
+            analyzeBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analyse en cours...';
+        }
+
+        try {
+            const fetched = platform === 'lichess'
+                ? await fetchLichessProfileAndGames(username, maxGames, msg => setStatus(msg))
+                : await fetchChesscomProfileAndGames(username, maxGames, msg => setStatus(msg));
+
+            if (!fetched.games || fetched.games.length === 0) {
+                throw new Error('Aucune partie trouvée pour ce compte.');
+            }
+
+            setStatus(`Analyse de ${fetched.games.length} parties en cours...`);
+            const ChessClass = window.Chess;
+            const analysis = analyzePlayerGames({
+                username: fetched.username,
+                platform: fetched.platform,
+                games: fetched.games,
+                ChessClass,
+                avatarUrl: fetched.avatarUrl,
+                ratingOverride: fetched.ratingOverride
+            });
+
+            pendingAnalysis = analysis;
+
+            // Populate preview
+            const platformName = analysis.platform === 'lichess' ? 'Lichess' : 'Chess.com';
+            if (previewTitle) previewTitle.textContent = `${analysis.username} (${platformName})`;
+            if (previewElo) previewElo.textContent = `~${analysis.rating} Elo`;
+            if (previewLevel) previewLevel.textContent = `Niveau ${analysis.level}`;
+            if (previewStyle) previewStyle.textContent = analysis.style.label;
+            if (previewAvatar) {
+                if (analysis.avatarUrl) {
+                    previewAvatar.style.background = '';
+                    previewAvatar.innerHTML = `<img src="${escapeHtml(analysis.avatarUrl)}" alt="${escapeHtml(analysis.username)}">`;
+                } else {
+                    previewAvatar.style.background = '#5db4e6';
+                    previewAvatar.innerHTML = `<span class="bot-avatar-initials">${escapeHtml(getBotInitials(analysis.username))}</span>`;
+                }
+            }
+            if (previewStats) {
+                previewStats.innerHTML = `
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${analysis.gamesAnalyzed}</div><div class="custom-bot-stat-lbl">Parties</div></div>
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${analysis.bookPositions}</div><div class="custom-bot-stat-lbl">Positions book</div></div>
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${Math.round(analysis.style.aggression * 100)}%</div><div class="custom-bot-stat-lbl">Agressivité</div></div>
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${Math.round(analysis.style.captureRate * 100)}%</div><div class="custom-bot-stat-lbl">Prises</div></div>
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${Math.round(analysis.style.castleEarlyRate * 100)}%</div><div class="custom-bot-stat-lbl">Roque tôt</div></div>
+                    <div class="custom-bot-stat"><div class="custom-bot-stat-val">${escapeHtml(analysis.style.favoritePiece)}</div><div class="custom-bot-stat-lbl">Pièce favorite</div></div>
+                `;
+            }
+            if (previewOpenings) {
+                const wList = analysis.topWhiteOpenings.map(o => `${o.name} (${o.count})`).join(', ') || 'Variées';
+                const bList = analysis.topBlackOpenings.map(o => `${o.name} (${o.count})`).join(', ') || 'Variées';
+                previewOpenings.innerHTML = `
+                    <div><strong>Blancs :</strong> ${escapeHtml(wList)}</div>
+                    <div><strong>Noirs :</strong> ${escapeHtml(bList)}</div>
+                `;
+            }
+            if (nameInput) nameInput.value = analysis.username;
+            previewEl?.classList.remove('hidden');
+            setStatus(`Profil cloné avec succès (${analysis.gamesAnalyzed} parties analysées).`, 'success');
+        } catch (err) {
+            setStatus(err?.message || 'Erreur lors de l’import du joueur.', 'error');
+        } finally {
+            if (analyzeBtn) {
+                analyzeBtn.disabled = false;
+                analyzeBtn.innerHTML = '<i class="fas fa-download"></i> Importer et analyser';
+            }
+        }
+    };
+
+    analyzeBtn?.addEventListener('click', runAnalysis);
+    usernameInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            runAnalysis();
+        }
+    });
+
+    saveBtn?.addEventListener('click', () => {
+        if (!pendingAnalysis) return;
+        const bot = buildCustomBotFromAnalysis(pendingAnalysis, nameInput?.value || pendingAnalysis.username);
+        customBots.unshift(bot);
+        saveCustomBots();
+        gameSettings.bot = bot.id;
+        syncDifficultySliderToLevel(bot.level);
+        renderCustomBotCards();
+        applyBotUI();
+        modal.classList.add('hidden');
+        if (typeof showToast === 'function') {
+            showToast(`Bot "${bot.displayName}" (~ ${bot.rating} Elo) ajouté !`, 'success');
+        }
+    });
+}
+
 function getActiveBot() {
-    const bot = AI_BOTS[gameSettings.bot];
-    return (bot && bot.id !== 'stockfish') ? bot : null;
+    const bot = getBotById(gameSettings.bot);
+    return (bot && bot.id !== 'stockfish' && !bot.isCustom) ? bot : null;
 }
 
 function initEvilAlwaysSetting() {
@@ -1858,31 +2230,40 @@ function initEvilAlwaysSetting() {
 
 function applyBotUI(forceEvil = null) {
     if (isP2PGameActive()) return;
-    const bot = AI_BOTS[gameSettings.bot] || AI_BOTS.stockfish;
+    const bot = getBotById(gameSettings.bot);
     const avatar = document.getElementById('top-avatar');
     const nameEl = document.getElementById('top-player-name');
     const ratingEl = document.getElementById('top-player-rating');
     const isImageBot = !!(bot.normalImage || bot.evilImage);
-    const showEvil = forceEvil === true || !!corruptedBots[bot.id] || gameSettings.evilAlways;
+    const showEvil = !bot.isCustom && (forceEvil === true || !!corruptedBots[bot.id] || gameSettings.evilAlways);
 
     if (avatar) {
         avatar.classList.toggle('has-avatar', isImageBot);
         avatar.classList.toggle('bot-gotham', bot.id === 'gotham');
         avatar.classList.toggle('bot-mittens', bot.id === 'mittens');
         if (isImageBot) {
+            avatar.style.background = '';
             const src = (showEvil && bot.evilImage) ? bot.evilImage : bot.normalImage;
             const existing = avatar.querySelector('img');
             if (!existing || existing.getAttribute('src') !== src) {
-                avatar.innerHTML = `<img src="${src}" alt="${bot.displayName}">`;
+                avatar.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(bot.displayName)}">`;
             }
+        } else if (bot.isCustom) {
+            avatar.style.background = bot.accentColor || '#81b64c';
+            avatar.innerHTML = `<span class="bot-avatar-initials">${escapeHtml(getBotInitials(bot.displayName))}</span>`;
         } else {
+            avatar.style.background = '';
             if (!avatar.querySelector('i.fa-user-secret')) {
                 avatar.innerHTML = '<i class="fas fa-user-secret"></i>';
             }
         }
     }
     if (nameEl) nameEl.textContent = bot.displayName;
-    if (ratingEl) ratingEl.textContent = bot.rating;
+    if (ratingEl) {
+        ratingEl.textContent = (bot.id === 'stockfish')
+            ? getDifficultyProfile(gameSettings.difficulty).elo
+            : bot.rating;
+    }
 }
 
 function initEvaluator() {
@@ -1891,7 +2272,7 @@ function initEvaluator() {
             console.warn('[Evaluator] Web Workers not supported');
             return;
         }
-        evaluator.worker = new Worker('stockfish.wasm.js');
+        evaluator.worker = new Worker('stockfish-19-lite-single.js');
         evaluator.worker.onmessage = (e) => {
             const data = e.data;
             const lines = typeof data === 'string' ? data.split('\n') : [String(data)];

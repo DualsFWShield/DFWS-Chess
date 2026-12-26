@@ -223,6 +223,10 @@
                             </span>
                         </label>
                     </div>
+                    <div id="custom-bot-list" class="bot-selector custom-bot-list hidden" aria-label="Bots personnalisés"></div>
+                    <button type="button" id="open-custom-bot-btn" class="btn secondary-btn custom-bot-add-btn">
+                        <i class="fas fa-user-plus"></i> Créer un bot custom
+                    </button>
                 </div>
 
                 <div id="time-control-section" class="menu-section">
@@ -395,18 +399,18 @@
                 <div id="difficulty-section" class="menu-section">
                     <h3>Niveau</h3>
                     <input type="range" id="difficulty-slider" min="1" max="10" value="4" class="slider">
-                    <div class="difficulty-label">Niveau: <span id="difficulty-name">Intermédiaire</span></div>
+                    <div class="difficulty-label"><span id="difficulty-name">Intermédiaire (Bas) · ~900 Elo</span></div>
                 </div>
 
                 <!-- Dual Difficulty (AI vs AI) -->
                 <div id="ai-vs-ai-section" class="menu-section" style="display: none;">
                     <h3>Niveau Blancs</h3>
                     <input type="range" id="ai-white-slider" min="1" max="10" value="5" class="slider">
-                    <div class="difficulty-label">Niveau: <span id="ai-white-name">Intermédiaire</span></div>
+                    <div class="difficulty-label"><span id="ai-white-name">Intermédiaire · ~1150 Elo</span></div>
 
                     <h3 style="margin-top:10px;">Niveau Noirs</h3>
                     <input type="range" id="ai-black-slider" min="1" max="10" value="5" class="slider">
-                    <div class="difficulty-label">Niveau: <span id="ai-black-name">Intermédiaire</span></div>
+                    <div class="difficulty-label"><span id="ai-black-name">Intermédiaire · ~1150 Elo</span></div>
                 </div>
 
                 <button id="start-game-btn" class="btn-large primary-btn">
@@ -513,6 +517,69 @@
             <div class="p2p-modal-actions">
                 <button type="button" id="p2p-modal-accept" class="btn primary-btn">Confirmer</button>
                 <button type="button" id="p2p-modal-decline" class="btn secondary-btn">Annuler</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Bot Creator Modal -->
+    <div id="custom-bot-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="custom-bot-modal-title">
+        <div class="modal-card custom-bot-modal-card">
+            <div class="modal-header">
+                <h2 id="custom-bot-modal-title"><i class="fas fa-user-astronaut"></i> Créer un bot custom</h2>
+                <button type="button" class="close-modal" aria-label="Fermer">&times;</button>
+            </div>
+            <p class="custom-bot-subtitle">Importez les parties récentes d'un joueur Chess.com ou Lichess pour cloner son Elo, ses ouvertures et son style de jeu.</p>
+
+            <div class="custom-bot-form">
+                <div class="custom-bot-platforms" role="radiogroup" aria-label="Plateforme">
+                    <label class="platform-pill">
+                        <input type="radio" name="custom-bot-platform" value="chesscom" checked>
+                        <span>Chess.com</span>
+                    </label>
+                    <label class="platform-pill">
+                        <input type="radio" name="custom-bot-platform" value="lichess">
+                        <span>Lichess</span>
+                    </label>
+                </div>
+
+                <div class="custom-bot-row">
+                    <input type="text" id="custom-bot-username" class="text-input" placeholder="Pseudo du joueur (ex: Hikaru)" autocomplete="off" spellcheck="false">
+                    <select id="custom-bot-max-games" class="custom-bot-select" aria-label="Nombre de parties à analyser">
+                        <option value="20">20 parties</option>
+                        <option value="50" selected>50 parties</option>
+                        <option value="100">100 parties</option>
+                    </select>
+                </div>
+
+                <button type="button" id="custom-bot-analyze-btn" class="btn primary-btn custom-bot-analyze-btn">
+                    <i class="fas fa-download"></i> Importer et analyser
+                </button>
+
+                <div id="custom-bot-status" class="custom-bot-status hidden" role="status" aria-live="polite"></div>
+            </div>
+
+            <div id="custom-bot-preview" class="custom-bot-preview hidden">
+                <div class="custom-bot-preview-head">
+                    <div id="custom-bot-preview-avatar" class="bot-avatar custom-bot-preview-avatar"></div>
+                    <div class="custom-bot-preview-meta">
+                        <div class="custom-bot-preview-title" id="custom-bot-preview-title">Joueur</div>
+                        <div class="custom-bot-preview-badges">
+                            <span class="cb-badge cb-elo" id="custom-bot-preview-elo">~1200 Elo</span>
+                            <span class="cb-badge cb-level" id="custom-bot-preview-level">Niveau 5</span>
+                            <span class="cb-badge cb-style" id="custom-bot-preview-style">Équilibré</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="custom-bot-preview-stats" class="custom-bot-stats-grid"></div>
+                <div id="custom-bot-preview-openings" class="custom-bot-openings"></div>
+
+                <div class="custom-bot-save-row">
+                    <input type="text" id="custom-bot-name-input" class="text-input" maxlength="28" placeholder="Nom affiché du bot">
+                    <button type="button" id="custom-bot-save-btn" class="btn primary-btn">
+                        <i class="fas fa-save"></i> Enregistrer ce bot
+                    </button>
+                </div>
             </div>
         </div>
     </div>
