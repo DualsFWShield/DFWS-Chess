@@ -424,6 +424,8 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     flex-direction: column;
     gap: 2px;
     padding-right: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
 }
 
 .setting-row .setting-label small {
@@ -589,6 +591,8 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     justify-content: center;
     align-items: center;
     padding: 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .modal-overlay {
@@ -602,8 +606,10 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     z-index: var(--z-modal);
     display: flex;
     justify-content: center;
-    align-items: center;
-    padding: 20px;
+    align-items: flex-start;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .hidden {
@@ -806,7 +812,18 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 /* Modal Card Premium Styling */
 .modal-card {
     text-align: center;
+    margin: auto;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     animation: modalSlideIn 0.3s ease-out;
+}
+
+.modal-card:has(> .modal-body) {
+    overflow: hidden;
 }
 
 @keyframes modalSlideIn {
@@ -926,9 +943,19 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
     margin-bottom: 24px;
     padding-bottom: 16px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
 }
 
 .modal-header h3 {
@@ -960,6 +987,7 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
     padding: 12px 0;
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
@@ -976,8 +1004,10 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 /* Toggle Switch */
 .toggle-switch {
     position: relative;
+    display: inline-block;
     width: 48px;
     height: 26px;
+    flex-shrink: 0;
 }
 
 .toggle-switch input {
@@ -1026,6 +1056,7 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     font-family: inherit;
     cursor: pointer;
     outline: none;
+    flex-shrink: 0;
 }
 
 .dropdown:focus {
@@ -1034,7 +1065,8 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 
 /* Promotion Choices */
 #promotion-modal .modal-card.compact {
-    max-width: min(340px, calc(100vw - 24px));
+    width: 100%;
+    max-width: 340px;
 }
 
 .promotion-choices {
@@ -1203,6 +1235,9 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
    =================================================================== */
 
 .menu-content {
+    display: flex;
+    flex-direction: column;
+    margin: auto;
     max-height: calc(100dvh - 40px);
     overflow-y: auto;
 }
@@ -2372,6 +2407,14 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 
 /* Mobile: keep the lobby and mode grid comfortable */
 @media (max-width: 520px) {
+    .modal-overlay {
+        padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    }
+
+    .modal-card {
+        max-height: calc(100dvh - 16px);
+    }
+
     .mode-selector {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
