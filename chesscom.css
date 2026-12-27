@@ -16,12 +16,14 @@ html[data-dfws-app="dfwchess"] {
     --cc-hover: #3c3a38;
     --cc-border: rgba(255, 255, 255, 0.08);
     --cc-green: #81b64c;
+    --cc-green-cta: #4b7a22;
+    --cc-green-cta-hover: #3f681c;
     --cc-green-hover: #95c95f;
-    --cc-green-3d: #45753c;
+    --cc-green-3d: #325416;
     --cc-green-soft: rgba(129, 182, 76, 0.16);
     --cc-text: #ffffff;
-    --cc-text-dim: #c3c2c1;
-    --cc-text-muted: #8b8987;
+    --cc-text-dim: #d1d0ce;
+    --cc-text-muted: #aba9a6;
     --cc-light: #ebecd0;
     --cc-dark: #739552;
     --cc-rail-w: 58px;
@@ -36,8 +38,8 @@ html[data-dfws-app="dfwchess"] {
     --bg-panel: #262421;
     --bg-glass: rgba(255, 255, 255, 0.04);
     --text-primary: #ffffff;
-    --text-secondary: #c3c2c1;
-    --text-muted: #8b8987;
+    --text-secondary: #d1d0ce;
+    --text-muted: #aba9a6;
     --board-light: #ebecd0;
     --board-dark: #739552;
     --highlight-last: rgba(245, 246, 130, 0.8);
@@ -61,15 +63,15 @@ body.light-theme,
     --cc-panel-dark: #f2f1ef;
     --cc-panel-2: #f5f4f2;
     --cc-hover: #eae8e5;
-    --cc-border: rgba(0, 0, 0, 0.1);
+    --cc-border: rgba(0, 0, 0, 0.12);
     --cc-text: #262421;
-    --cc-text-dim: #4c4a47;
-    --cc-text-muted: #7a7875;
+    --cc-text-dim: #464441;
+    --cc-text-muted: #595754;
     --bg-deep: #e5e3e0;
     --bg-panel: #ffffff;
     --text-primary: #262421;
-    --text-secondary: #4c4a47;
-    --text-muted: #7a7875;
+    --text-secondary: #464441;
+    --text-muted: #595754;
 }
 
 body,
@@ -97,7 +99,7 @@ button.secondary-btn {
 .primary-btn,
 .btn.primary-btn,
 :root[data-dfws-app="dfwchess"] .primary-btn {
-    background: var(--cc-green) !important;
+    background: var(--cc-green-cta) !important;
     background-image: none !important;
     color: #ffffff !important;
     font-weight: 700 !important;
@@ -112,7 +114,7 @@ button.secondary-btn {
 
 .primary-btn:hover:not(:disabled),
 .btn.primary-btn:hover:not(:disabled) {
-    background: var(--cc-green-hover) !important;
+    background: var(--cc-green-cta-hover) !important;
     transform: none !important;
 }
 
@@ -807,13 +809,13 @@ button.secondary-btn {
 
 .mode-card:hover {
     background: var(--cc-hover) !important;
-    color: #ffffff !important;
+    color: var(--cc-text) !important;
 }
 
 .mode-option input:checked + .mode-card {
     background: var(--cc-green-soft) !important;
     border-color: var(--cc-green) !important;
-    color: #ffffff !important;
+    color: var(--cc-text) !important;
 }
 
 .mode-option input:checked + .mode-card i {
@@ -822,9 +824,10 @@ button.secondary-btn {
 
 .mode-badge,
 .p2p-beta {
-    background: var(--cc-green) !important;
+    background: var(--cc-green-cta) !important;
     color: #ffffff !important;
     font-weight: 700 !important;
+    font-size: 0.68rem !important;
 }
 
 .bot-card {
@@ -838,7 +841,7 @@ button.secondary-btn {
 .bot-option input:checked + .bot-card {
     border-color: var(--cc-green) !important;
     background: var(--cc-green-soft) !important;
-    color: #ffffff !important;
+    color: var(--cc-text) !important;
 }
 
 .time-selector {
@@ -861,7 +864,7 @@ button.secondary-btn {
 
 .time-btn:hover {
     background: var(--cc-hover) !important;
-    color: #ffffff !important;
+    color: var(--cc-text) !important;
 }
 
 /* Fix contraste critique sur bouton de cadence actif (ex. 10+0) + suppression pill DFWS verte pétrole */
@@ -874,7 +877,7 @@ button.secondary-btn {
 :root[data-dfws-app="dfwchess"] .time-selector.has-sliding-pill .time-btn.active {
     background: var(--cc-green-soft) !important;
     border: 1px solid var(--cc-green) !important;
-    color: #ffffff !important;
+    color: var(--cc-text) !important;
     font-weight: 700 !important;
 }
 
@@ -883,18 +886,35 @@ input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: 6px;
-    border-radius: 999px;
-    background: linear-gradient(to right, var(--cc-green) 0%, var(--cc-green) var(--slider-pct, 42%), #403d39 var(--slider-pct, 42%), #403d39 100%) !important;
+    height: 28px;
+    background: transparent !important;
     accent-color: var(--cc-green) !important;
     outline: none;
+    cursor: pointer;
 }
 
-#difficulty-slider::-webkit-slider-thumb {
+.slider::-webkit-slider-runnable-track,
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--cc-green) 0%, var(--cc-green) var(--slider-pct, 42%), #4a4743 var(--slider-pct, 42%), #4a4743 100%);
+}
+
+.slider::-moz-range-track,
+input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: #4a4743;
+}
+
+#difficulty-slider::-webkit-slider-thumb,
+.slider::-webkit-slider-thumb,
+input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 18px;
     height: 18px;
+    margin-top: -6px;
     border-radius: 50%;
     background: var(--cc-green) !important;
     border: 2px solid #ffffff;
@@ -1472,6 +1492,7 @@ body.review-page #review-arrows-overlay {
     font-size: 0.88rem;
     font-weight: 800;
     font-variant-numeric: tabular-nums;
+    color: var(--cc-text-dim);
 }
 
 .cc-class-badge {
@@ -1652,8 +1673,8 @@ body.review-page .move-number {
 }
 
 .cc-puzzle-dot.solved {
-    background: var(--cc-green);
-    border-color: var(--cc-green);
+    background: var(--cc-green-cta);
+    border-color: var(--cc-green-cta);
     color: #ffffff;
 }
 
@@ -2549,13 +2570,13 @@ body.learn-page #chessboard {
     position: absolute;
     top: 4px;
     right: 4px;
-    width: 20px;
-    height: 20px;
+    width: 26px;
+    height: 26px;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(20, 18, 16, 0.85);
-    color: rgba(255, 255, 255, 0.72);
-    font-size: 0.72rem;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(20, 18, 16, 0.9);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 0.85rem;
     line-height: 1;
     display: inline-flex;
     align-items: center;
@@ -2582,9 +2603,9 @@ body.learn-page #chessboard {
 
 .bot-elo-badge {
     display: inline-block;
-    font-size: 0.65rem;
+    font-size: 0.7rem;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--cc-text-dim);
     background: rgba(255, 255, 255, 0.08);
     padding: 1px 6px;
     border-radius: 999px;
@@ -2661,11 +2682,17 @@ body.learn-page #chessboard {
 }
 
 .platform-pill {
+    position: relative;
     cursor: pointer;
 }
 
 .platform-pill input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
 }
 
 .platform-pill span {
@@ -2902,22 +2929,21 @@ body.learn-page #chessboard {
 
 .bot-tier-tabs {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 5px;
-    overflow-x: auto;
     padding-bottom: 4px;
     margin-bottom: 8px;
-    scrollbar-width: thin;
 }
 
 .bot-tier-tab {
     flex: 0 0 auto;
+    min-height: 30px;
     padding: 5px 10px;
     border-radius: 999px;
     border: 1px solid var(--cc-border);
     background: var(--cc-panel-2);
     color: var(--cc-text-dim);
-    font-size: 0.73rem;
+    font-size: 0.74rem;
     font-weight: 700;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -2925,13 +2951,13 @@ body.learn-page #chessboard {
 }
 
 .bot-tier-tab:hover {
-    color: #fff;
-    border-color: rgba(255, 255, 255, 0.28);
+    color: var(--cc-text);
+    border-color: var(--cc-green);
 }
 
 .bot-tier-tab.active {
-    background: var(--cc-green);
-    border-color: var(--cc-green);
+    background: var(--cc-green-cta);
+    border-color: var(--cc-green-cta);
     color: #fff;
 }
 
@@ -2943,7 +2969,7 @@ body.learn-page #chessboard {
 }
 
 .bot-card-trait {
-    font-size: 0.61rem;
+    font-size: 0.7rem;
     font-weight: 600;
     color: var(--cc-text-muted);
     max-width: 100%;
@@ -3183,28 +3209,28 @@ body.learn-page #chessboard {
 
 .bot-dna-cats {
     display: flex;
+    flex-wrap: wrap;
     gap: 5px;
-    overflow-x: auto;
     padding-bottom: 4px;
-    scrollbar-width: thin;
 }
 
 .bot-dna-cat-btn {
     flex: 0 0 auto;
+    min-height: 30px;
     padding: 5px 9px;
     border-radius: 999px;
     border: 1px solid var(--cc-border);
     background: var(--cc-panel-2);
     color: var(--cc-text-dim);
-    font-size: 0.71rem;
+    font-size: 0.72rem;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
 }
 
 .bot-dna-cat-btn.active {
-    background: var(--cc-green);
-    border-color: var(--cc-green);
+    background: var(--cc-green-cta);
+    border-color: var(--cc-green-cta);
     color: #fff;
 }
 
@@ -3597,6 +3623,188 @@ body.hide-eval-bar .play-column .board-container {
 }
 
 /* ===================================================================
+   ACCESSIBILITY, LEGIBILITY, LIGHT THEME & TOUCH TARGET POLISH (WCAG 2.2 AA)
+   =================================================================== */
+
+/* Clear keyboard focus rings for every interactive element and hidden radio/checkbox control */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid #81b64c;
+    outline-offset: 2px;
+}
+
+.mode-option input:focus-visible + .mode-card,
+.bot-option input:focus-visible + .bot-card,
+.color-choice input:focus-visible + span,
+.platform-pill input:focus-visible + span,
+.toggle-switch input:focus-visible + label {
+    outline: 2px solid #81b64c;
+    outline-offset: 2px;
+}
+
+/* Touch targets >= 24px (SC 2.5.8) and improved legibility on compact controls */
+.ev5-side-btn {
+    min-height: 28px;
+    padding: 5px 10px;
+}
+
+.ev5-col-label {
+    font-size: 0.69rem;
+}
+
+.ev5-col-value {
+    font-size: 0.73rem;
+}
+
+.ev5-score-col.is-even .ev5-col-value {
+    font-size: 0.7rem;
+}
+
+.bot-dna-item-desc {
+    font-size: 0.72rem;
+}
+
+.puzzle-header-title {
+    font-size: 1.5em;
+    font-weight: 700;
+    margin: 0;
+}
+
+/* Fix Light Theme surface & text contrast across menus, modals, cards, and 5-color panel */
+body.light-theme .glass-panel,
+body.light-theme .menu-content,
+body.light-theme .modal-card,
+body.light-theme .side-column,
+body.light-theme .move-history-card,
+body.light-theme .custom-bot-modal-card {
+    background: var(--cc-panel) !important;
+    color: var(--cc-text) !important;
+    border-color: var(--cc-border) !important;
+}
+
+body.light-theme .fullscreen-menu {
+    background: rgba(229, 227, 224, 0.88) !important;
+}
+
+body.light-theme .bot-name,
+body.light-theme .custom-bot-preview-title,
+body.light-theme .custom-bot-stat-val,
+body.light-theme .cb-slider-field strong,
+body.light-theme .cb-pillar-head strong,
+body.light-theme .custom-bot-openings strong,
+body.light-theme .selected-bot-info strong,
+body.light-theme .bot-dna-item-label,
+body.light-theme .cc-bilan-tab.active,
+body.light-theme .cc-bilan-tab:hover,
+body.light-theme .cc-bilan-status-line #review-best-move span {
+    color: var(--cc-text) !important;
+}
+
+body.light-theme .bot-elo-badge,
+body.light-theme .selected-bot-trait-pill,
+body.light-theme .cb-badge,
+body.light-theme .ev5-score-col {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.12);
+    color: var(--cc-text);
+}
+
+body.light-theme .ev5-side-selector {
+    background: rgba(0, 0, 0, 0.08);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+body.light-theme .ev5-side-btn {
+    color: #464441;
+}
+
+body.light-theme .ev5-side-btn:hover {
+    color: #1f1e1c;
+}
+
+body.light-theme .ev5-score-col.is-positive .ev5-col-value {
+    color: #15803d;
+}
+
+body.light-theme .ev5-score-col.is-negative .ev5-col-value {
+    color: #b91c1c;
+}
+
+body.light-theme .ev5-score-col.is-even .ev5-col-value {
+    color: #595754;
+}
+
+body.light-theme .player-card {
+    background: var(--cc-panel) !important;
+    color: var(--cc-text) !important;
+}
+
+body.light-theme .player-name,
+body.light-theme #top-player-name,
+body.light-theme #bottom-player-name {
+    color: var(--cc-text) !important;
+}
+
+body.light-theme .player-rating,
+body.light-theme #top-player-rating,
+body.light-theme #bottom-player-rating {
+    color: var(--cc-text-muted) !important;
+}
+
+body.light-theme .app-header .nav-btn,
+body.light-theme .app-header .nav-link,
+body.light-theme .cc-rail-item {
+    color: var(--cc-text-dim) !important;
+}
+
+body.light-theme .slider::-webkit-slider-runnable-track,
+body.light-theme input[type="range"]::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, var(--cc-green-cta) 0%, var(--cc-green-cta) var(--slider-pct, 42%), rgba(0, 0, 0, 0.2) var(--slider-pct, 42%), rgba(0, 0, 0, 0.2) 100%);
+}
+
+body.light-theme .slider::-moz-range-track,
+body.light-theme input[type="range"]::-moz-range-track {
+    background: rgba(0, 0, 0, 0.2);
+}
+
+/* Comfortable touch targets on tablet & mobile */
+@media (max-width: 1023px) {
+    .ev5-side-btn {
+        min-height: 36px;
+        padding: 6px 12px;
+    }
+
+    .bot-tier-tab,
+    .bot-dna-cat-btn {
+        min-height: 34px;
+        padding: 6px 11px;
+    }
+}
+
+@media (max-width: 380px) {
+    .ev5-col-label {
+        font-size: 0.65rem;
+    }
+}
+
+/* Respect user's reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* ===================================================================
    GAME REVIEW 1:1 CHESS.COM SVG BADGES & COACH BUBBLE
    =================================================================== */
 
@@ -3691,9 +3899,9 @@ body.hide-eval-bar .play-column .board-container {
 }
 
 .cc-action-next {
-    background: #81b64c;
+    background: var(--cc-green-cta);
     color: #fff;
-    border-bottom: 2px solid #5d8a32;
+    border-bottom: 2px solid var(--cc-green-3d);
 }
 
 .cc-action-done {

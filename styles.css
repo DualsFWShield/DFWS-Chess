@@ -647,8 +647,17 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     gap: 8px;
 }
 
+.mode-option {
+    position: relative;
+}
+
 .mode-option input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
 }
 
 .mode-card {
@@ -1205,8 +1214,17 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     gap: 10px;
 }
 
+.bot-option {
+    position: relative;
+}
+
 .bot-option input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
 }
 
 .bot-card {
@@ -1596,8 +1614,17 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     gap: 8px;
 }
 
+.color-choice label {
+    position: relative;
+}
+
 .color-choice input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
 }
 
 .color-choice span {

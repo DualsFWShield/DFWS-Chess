@@ -3266,8 +3266,19 @@ function initP2PUI() {
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
-        const modal = document.getElementById('p2p-modal');
-        if (modal && !modal.classList.contains('hidden')) closeP2PModal(true);
+        const p2pModal = document.getElementById('p2p-modal');
+        if (p2pModal && !p2pModal.classList.contains('hidden')) {
+            closeP2PModal(true);
+            return;
+        }
+        // Close topmost open non-blocking modal (never dismiss promotion modal implicitly)
+        for (const id of ['bot-dna-modal', 'custom-bot-modal', 'settings-modal', 'game-end-modal']) {
+            const modal = document.getElementById(id);
+            if (modal && !modal.classList.contains('hidden')) {
+                modal.classList.add('hidden');
+                return;
+            }
+        }
     });
 
     window.addEventListener('focus', clearChatUnread);
