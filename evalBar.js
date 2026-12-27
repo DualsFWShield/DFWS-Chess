@@ -391,6 +391,18 @@ export function createFiveColorEvalBar({
         render();
     };
 
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('storage', (e) => {
+            if (e.key === modeKey && (e.newValue === 'five-color' || e.newValue === 'classic')) {
+                mode = e.newValue;
+                render();
+            } else if (e.key === sideKey && (e.newValue === 'w' || e.newValue === 'b')) {
+                perspective = e.newValue;
+                render();
+            }
+        });
+    }
+
     // Initial render
     render();
 

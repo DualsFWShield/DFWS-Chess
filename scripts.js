@@ -309,11 +309,26 @@ function initUI() {
     elements.controls.export?.addEventListener('click', exportPGN);
 
     // 5-Color Strategic Evaluation Bar
+    const evalModeSelect = document.getElementById('eval5-mode-select');
+    const evalSideSelect = document.getElementById('eval5-side-select');
+    const syncEvalSettingsControls = (state) => {
+        if (!state) return;
+        if (evalModeSelect) evalModeSelect.value = state.mode === 'five-color' ? 'five-color' : 'classic';
+        if (evalSideSelect) evalSideSelect.value = state.perspective === 'b' ? 'b' : 'w';
+    };
     evalBarController = createFiveColorEvalBar({
         barEl: document.getElementById('progress-bar-wrapper'),
         panelEl: document.getElementById('eval5-panel'),
-        storagePrefix: 'dfwchess_eval5'
+        storagePrefix: 'dfwchess_eval5',
+        onStateChange: syncEvalSettingsControls
     });
+    evalModeSelect?.addEventListener('change', () => {
+        evalBarController?.setMode(evalModeSelect.value);
+    });
+    evalSideSelect?.addEventListener('change', () => {
+        evalBarController?.setPerspective(evalSideSelect.value);
+    });
+    syncEvalSettingsControls(evalBarController.getState());
     if (game) updateProgressBar();
 
     // Close Modals
