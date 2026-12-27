@@ -554,6 +554,13 @@ button.secondary-btn {
         padding-left: 36px; /* aligné sur le plateau, après la barre d'éval */
     }
 
+    body.hide-eval-bar .play-column .opponent-panel,
+    body.hide-eval-bar .play-column .player-panel,
+    body.hide-eval-bar .play-column .board-panel {
+        width: var(--cc-board-size);
+        padding-left: 0;
+    }
+
     .play-column .board-panel {
         width: calc(var(--cc-board-size) + 36px);
         max-width: 100%;
@@ -3573,6 +3580,20 @@ body.learn-page #chessboard {
     .ev5-bar .ev5-score-label {
         font-size: 8px !important;
     }
+}
+
+/* Hide in-game evaluation bar cleanly when disabled in Settings */
+body.hide-eval-bar #progress-bar-wrapper,
+body.hide-eval-bar #eval5-panel {
+    display: none !important;
+}
+
+body.hide-eval-bar .play-column .board-container {
+    gap: 0 !important;
+}
+
+.setting-row.is-disabled {
+    opacity: 0.45;
 }
 
 /* ===================================================================

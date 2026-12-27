@@ -85,6 +85,7 @@ let gameSettings = {
     autoFlip: true,
     tableMode: false, // JcJ local : téléphone posé à plat, plateau pivoté à chaque tour vers le joueur au trait
     aiDelay: true,
+    showEvalBar: true,
     evilAlways: false
 };
 
@@ -358,6 +359,7 @@ function initSettingsControls() {
     const tableToggle = document.getElementById('table-mode-toggle');
     const menuTableToggle = document.getElementById('menu-table-mode-toggle');
     const aiDelayToggle = document.getElementById('ai-delay-toggle');
+    const evalVisibleToggle = document.getElementById('eval-bar-visible-toggle');
     const pieceStyleSelect = document.getElementById('piece-style-select');
 
     try {
@@ -365,6 +367,8 @@ function initSettingsControls() {
         if (savedSound !== null) gameSettings.soundEnabled = savedSound !== '0';
         const savedDelay = localStorage.getItem('dfwchess_ai_delay');
         if (savedDelay !== null) gameSettings.aiDelay = savedDelay !== '0';
+        const savedEvalVisible = localStorage.getItem('dfwchess_eval_bar_visible');
+        if (savedEvalVisible !== null) gameSettings.showEvalBar = savedEvalVisible !== '0';
         const savedAutoFlip = localStorage.getItem('dfwchess_auto_flip');
         if (savedAutoFlip !== null) gameSettings.autoFlip = savedAutoFlip !== '0';
         const savedTableMode = localStorage.getItem('dfwchess_table_mode');
@@ -421,6 +425,26 @@ function initSettingsControls() {
         menuTableToggle.checked = gameSettings.tableMode;
         menuTableToggle.addEventListener('change', () => setTableMode(menuTableToggle.checked));
     }
+    const syncEvalBarVisibility = () => {
+        const visible = Boolean(gameSettings.showEvalBar);
+        document.body.classList.toggle('hide-eval-bar', !visible);
+        const modeSelect = document.getElementById('eval5-mode-select');
+        const sideSelect = document.getElementById('eval5-side-select');
+        if (modeSelect) modeSelect.disabled = !visible;
+        if (sideSelect) sideSelect.disabled = !visible;
+        document.getElementById('eval5-mode-setting-row')?.classList.toggle('is-disabled', !visible);
+        document.getElementById('eval5-side-setting-row')?.classList.toggle('is-disabled', !visible);
+        if (visible && game) updateProgressBar();
+    };
+    if (evalVisibleToggle) {
+        evalVisibleToggle.checked = gameSettings.showEvalBar;
+        evalVisibleToggle.addEventListener('change', () => {
+            gameSettings.showEvalBar = evalVisibleToggle.checked;
+            try { localStorage.setItem('dfwchess_eval_bar_visible', evalVisibleToggle.checked ? '1' : '0'); } catch (_) { }
+            syncEvalBarVisibility();
+        });
+    }
+    syncEvalBarVisibility();
     if (aiDelayToggle) {
         aiDelayToggle.checked = gameSettings.aiDelay;
         aiDelayToggle.addEventListener('change', () => {
@@ -1930,7 +1954,7 @@ function updateCapturedPieces() {
 }
 
 function updateProgressBar() {
-    if (!game) return;
+    if (!game || !gameSettings.showEvalBar) return;
     const evalResult = evaluatePosition(game);
     if (evalBarController) {
         evalBarController.update(evalResult, { orientation: boardConfig.orientation });
