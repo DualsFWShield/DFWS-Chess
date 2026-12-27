@@ -1,6 +1,17 @@
 // --- review.js (Advanced Analysis Version) ---
 
 import { Chess } from './chess.js';
+import { buildArrowPolygonPoints } from './arrow-geometry.js';
+import { evaluatePosition } from './evalEngine.js';
+import { createFiveColorEvalBar } from './evalBar.js';
+
+let reviewEvalBarController = null;
+
+function updateReviewFiveColorBar(overrideOptions = {}) {
+    if (!reviewEvalBarController || !reviewGame) return;
+    const evalResult = evaluatePosition(reviewGame);
+    reviewEvalBarController.update(evalResult, overrideOptions);
+}
 
 // --- Constants and Globals ---
 const MOVE_CLASSIFICATION_SVG_ICONS = {
@@ -201,76 +212,32 @@ function drawReviewCyanFrame() {
 
 function drawReviewArrowPolygon(fromAlg, toAlg, labelNumber = null) {
     if (!reviewArrowsSvg || !boardRect || squareSize <= 0) return;
-    const start = algToPixel(fromAlg);
-    const end = algToPixel(toAlg);
-    if (!start || !end) {
+    const fromCoord = algToCoord(fromAlg);
+    const toCoord = algToCoord(toAlg);
+    if (!fromCoord || !toCoord) {
         console.warn('Cannot draw review arrow, invalid coords:', fromAlg, '->', toAlg);
         return;
     }
     if (fromAlg === toAlg) return;
+    const geo = buildArrowPolygonPoints(
+        fromCoord[1],
+        fromCoord[0],
+        toCoord[1],
+        toCoord[0],
+        { cellSize: squareSize }
+    );
+    if (!geo) return;
+
     const svgNs = 'http://www.w3.org/2000/svg';
-    const s = squareSize / 100;
-    const shaftHalf = 10.9 * s;
-    const headHalf = 25 * s;
-    const headLen = 38 * s;
-    const fromCoord = algToCoord(fromAlg);
-    const toCoord = algToCoord(toAlg);
-    const dCol = fromCoord && toCoord ? Math.abs(toCoord[1] - fromCoord[1]) : 0;
-    const dRow = fromCoord && toCoord ? Math.abs(toCoord[0] - fromCoord[0]) : 0;
-    const isKnight = (dCol === 1 && dRow === 2) || (dCol === 2 && dRow === 1);
-    const addPolygon = (pts) => {
-        const poly = document.createElementNS(svgNs, 'polygon');
-        poly.setAttribute('points', pts.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' '));
-        poly.setAttribute('fill', REVIEW_ARROW_FILL);
-        reviewArrowsSvg.appendChild(poly);
-    };
-    const addRectPolygon = (a, b, half) => {
-        const dx = Math.sign(b.x - a.x);
-        const dy = Math.sign(b.y - a.y);
-        const ex = { x: b.x + dx * half, y: b.y + dy * half };
-        if (Math.abs(dy) > Math.abs(dx)) {
-            const x0 = a.x - half, x1 = a.x + half;
-            const y0 = Math.min(a.y, ex.y), y1 = Math.max(a.y, ex.y);
-            addPolygon([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-        } else {
-            const y0 = a.y - half, y1 = a.y + half;
-            const x0 = Math.min(a.x, ex.x), x1 = Math.max(a.x, ex.x);
-            addPolygon([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-        }
-    };
-    const addArrowHeadShape = (polyStart, tip, w) => {
-        const dx = tip.x - polyStart.x, dy = tip.y - polyStart.y;
-        const len = Math.hypot(dx, dy);
-        if (!len) return;
-        const ux = dx / len, uy = dy / len;
-        const px = -uy, py = ux;
-        const bx = tip.x - ux * headLen, by = tip.y - uy * headLen;
-        addPolygon([
-            [polyStart.x + px * w, polyStart.y + py * w],
-            [bx + px * w, by + py * w],
-            [bx + px * headHalf, by + py * headHalf],
-            [tip.x, tip.y],
-            [bx - px * headHalf, by - py * headHalf],
-            [bx - px * w, by - py * w],
-            [polyStart.x - px * w, polyStart.y - py * w]
-        ]);
-    };
-    let labelX, labelY;
-    if (!isKnight) {
-        addArrowHeadShape(start, end, shaftHalf);
-        labelX = (start.x + end.x) / 2;
-        labelY = (start.y + end.y) / 2;
-    } else {
-        const corner = dCol > dRow ? { x: end.x, y: start.y } : { x: start.x, y: end.y };
-        addRectPolygon(start, corner, shaftHalf);
-        addArrowHeadShape(corner, end, shaftHalf);
-        labelX = (corner.x + end.x) / 2;
-        labelY = (corner.y + end.y) / 2;
-    }
+    const poly = document.createElementNS(svgNs, 'polygon');
+    poly.setAttribute('points', geo.pointsString);
+    poly.setAttribute('fill', REVIEW_ARROW_FILL);
+    reviewArrowsSvg.appendChild(poly);
+
     if (labelNumber !== null && labelNumber !== undefined) {
         const text = document.createElementNS(svgNs, 'text');
-        text.setAttribute('x', labelX);
-        text.setAttribute('y', labelY);
+        text.setAttribute('x', geo.labelPos.x);
+        text.setAttribute('y', geo.labelPos.y);
         text.setAttribute('fill', 'white');
         text.setAttribute('stroke', 'black');
         text.setAttribute('stroke-width', '0.5');
@@ -744,6 +711,7 @@ function createBoard_Review() {
     // Call setupBoardOverlay *after* the board is fully in the DOM and rendered.
     // Using a small timeout can help ensure layout calculations are complete.
     setTimeout(setupBoardOverlay, 50); // Increased timeout slightly
+    updateReviewFiveColorBar();
 
     if (selectedSquareAlg_Review) {
         const moves = reviewGame.moves({ square: selectedSquareAlg_Review, verbose: true });
@@ -1174,13 +1142,18 @@ function updateAnalysisDisplayForCurrentMove() {
     scoreEl.textContent = scoreText;
     if (whiteProgressEl) whiteProgressEl.style.width = `${whitePerc}%`;
     if (blackProgressEl) blackProgressEl.style.width = `${100 - whitePerc}%`;
-    const ccEvalBar = document.getElementById('cc-review-eval-bar');
-    const ccEvalScore = document.getElementById('cc-review-eval-score');
-    if (ccEvalBar) {
-        ccEvalBar.style.setProperty('--white-pct', `${whitePerc}%`);
-        ccEvalBar.classList.toggle('black-winning', whitePerc < 50);
+    if (reviewEvalBarController) {
+        const hasNumericEval = evalToShow !== null && (typeof evalToShow === 'number' || (typeof evalToShow === 'string' && evalToShow.startsWith('M')));
+        updateReviewFiveColorBar(hasNumericEval ? { overrideWhitePct: whitePerc, overrideScoreText: scoreText } : {});
+    } else {
+        const ccEvalBar = document.getElementById('cc-review-eval-bar');
+        const ccEvalScore = document.getElementById('cc-review-eval-score');
+        if (ccEvalBar) {
+            ccEvalBar.style.setProperty('--white-pct', `${whitePerc}%`);
+            ccEvalBar.classList.toggle('black-winning', whitePerc < 50);
+        }
+        if (ccEvalScore) ccEvalScore.textContent = scoreText;
     }
-    if (ccEvalScore) ccEvalScore.textContent = scoreText;
 
     if (bestMoveEl) {
         if (bestMoveToShow && bestMoveToShow !== '(none)' && bestMoveToShow !== '0000') {
@@ -3581,6 +3554,11 @@ function setupOnlineGamesUI() {
 
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', () => {
+    reviewEvalBarController = createFiveColorEvalBar({
+        barEl: document.getElementById('cc-review-eval-bar'),
+        panelEl: document.getElementById('review-eval5-panel'),
+        storagePrefix: 'dfwchess_eval5'
+    });
     initStockfish_Review();
     const loadedFromStorage = loadGameAndPrepareHistory();
     setupUI();

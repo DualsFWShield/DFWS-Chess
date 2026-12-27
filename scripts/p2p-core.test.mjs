@@ -7,6 +7,7 @@ import {
     buildInviteLink,
     buildRoomLink,
     clientIdFromPresenceTopic,
+    colorName,
     decodeSignal,
     encodeSignal,
     extractInviteToken,
@@ -19,9 +20,11 @@ import {
     isValidStartMessage,
     normalizeLobbyConfig,
     normalizeRoomCode,
+    normalizeWinnerColor,
     parseRoomTopic,
     presenceTopic,
     presenceWildcardTopic,
+    resolveGameOutcome,
     roomAnswerTopic,
     roomJoinTopic,
     roomOfferTopic,
@@ -256,4 +259,99 @@ test('MQTT packets encode and decode properly', () => {
     assert.equal(second.packet.type, 8);
     assert.equal(second.packet.packetId, 7);
     assert.equal(second.nextOffset, stream.length);
+});
+
+test('normalizeWinnerColor and colorName accept both short and long color names', () => {
+    assert.equal(normalizeWinnerColor('w'), 'w');
+    assert.equal(normalizeWinnerColor('white'), 'w');
+    assert.equal(normalizeWinnerColor('WHITE'), 'w');
+    assert.equal(normalizeWinnerColor('b'), 'b');
+    assert.equal(normalizeWinnerColor('black'), 'b');
+    assert.equal(normalizeWinnerColor('Black'), 'b');
+    assert.equal(normalizeWinnerColor('draw'), 'draw');
+    assert.equal(normalizeWinnerColor('1/2-1/2'), 'draw');
+    assert.equal(normalizeWinnerColor('invalid'), null);
+
+    assert.equal(colorName('w'), 'Blancs');
+    assert.equal(colorName('white'), 'Blancs');
+    assert.equal(colorName('b'), 'Noirs');
+    assert.equal(colorName('black'), 'Noirs');
+});
+
+test('resolveGameOutcome fixes win shown as defeat across AI, P2P, and local modes', () => {
+    // AI mode: human plays white (aiColor=black), white checkmates -> Victoire !
+    const aiWin = resolveGameOutcome({
+        winner: 'white',
+        reason: 'Échec et mat',
+        mode: 'ai',
+        aiColor: 'black'
+    });
+    assert.equal(aiWin.winner, 'w');
+    assert.equal(aiWin.localColor, 'w');
+    assert.equal(aiWin.outcome, 'win');
+    assert.equal(aiWin.title, 'Victoire !');
+    assert.equal(aiWin.statusText, 'Blancs gagnent (Échec et mat)');
+    assert.equal(aiWin.sound, 'win');
+
+    // AI mode: human plays white, black wins -> Défaite
+    const aiLoss = resolveGameOutcome({
+        winner: 'black',
+        reason: 'Échec et mat',
+        mode: 'ai',
+        aiColor: 'black'
+    });
+    assert.equal(aiLoss.outcome, 'lose');
+    assert.equal(aiLoss.title, 'Défaite');
+    assert.equal(aiLoss.sound, 'lose');
+
+    // AI mode: human plays black (aiColor=white), black wins -> Victoire !
+    const aiBlackWin = resolveGameOutcome({
+        winner: 'black',
+        reason: 'Temps épuisé',
+        mode: 'ai',
+        aiColor: 'white'
+    });
+    assert.equal(aiBlackWin.outcome, 'win');
+    assert.equal(aiBlackWin.title, 'Victoire !');
+    assert.equal(aiBlackWin.sound, 'win');
+
+    // AI mode: draw -> Partie nulle
+    const aiDraw = resolveGameOutcome({
+        winner: 'draw',
+        reason: 'Pat',
+        mode: 'ai',
+        aiColor: 'black'
+    });
+    assert.equal(aiDraw.outcome, 'draw');
+    assert.equal(aiDraw.title, 'Partie nulle');
+    assert.equal(aiDraw.sound, 'draw');
+
+    // P2P mode: supports both 'white'/'black' and 'w'/'b'
+    const p2pShortWin = resolveGameOutcome({
+        winner: 'b',
+        reason: 'Abandon',
+        isOnline: true,
+        p2pLocalColor: 'b'
+    });
+    assert.equal(p2pShortWin.outcome, 'win');
+    assert.equal(p2pShortWin.wireWinner, 'black');
+    assert.equal(p2pShortWin.title, 'Victoire !');
+
+    const p2pLongLoss = resolveGameOutcome({
+        winner: 'white',
+        reason: 'Échec et mat',
+        isOnline: true,
+        p2pLocalColor: 'b'
+    });
+    assert.equal(p2pLongLoss.outcome, 'lose');
+    assert.equal(p2pLongLoss.title, 'Défaite');
+
+    // Local human mode: neutral winner label
+    const humanWhite = resolveGameOutcome({
+        winner: 'white',
+        reason: 'Échec et mat',
+        mode: 'human'
+    });
+    assert.equal(humanWhite.outcome, 'neutral');
+    assert.equal(humanWhite.title, 'Les Blancs gagnent !');
 });

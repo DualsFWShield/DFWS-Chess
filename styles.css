@@ -385,9 +385,38 @@ body {
     filter: drop-shadow(0 5px 15px rgba(0, 0, 0, 0.5));
 }
 
-/* Mode « sur une table » : la carte du joueur d'en face est lisible de son côté */
+/* Mode « sur une table » : un joueur de chaque côté, camp fixe, pièces tournées à 180° */
 body.table-mode .play-column .opponent-panel .player-card {
     transform: rotate(180deg);
+}
+
+body.table-mode .chess-board .piece {
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+    transform: rotate(0deg);
+}
+
+body.table-mode.table-turn-top .chess-board .piece {
+    transform: rotate(180deg);
+}
+
+body.table-mode.table-turn-top .dragged-piece {
+    transform: translate(-50%, -50%) rotate(180deg);
+}
+
+body.table-mode.table-turn-top #promotion-modal .modal-card {
+    transform: rotate(180deg);
+}
+
+#end-title.is-victory {
+    color: #81b64c;
+}
+
+#end-title.is-defeat {
+    color: #fa412d;
+}
+
+#end-title.is-draw {
+    color: #e8c47a;
 }
 
 .setting-row .setting-label {

@@ -692,8 +692,8 @@
             </div>
 
             <div class="cc-review-board-row">
-                <!-- Barre d'évaluation verticale façon chess.com -->
-                <div class="cc-eval-bar" id="cc-review-eval-bar" style="--white-pct: 50%;" title="Évaluation Stockfish">
+                <!-- Barre d'évaluation verticale (Classique / 5 couleurs) -->
+                <div class="cc-eval-bar ev5-bar" id="cc-review-eval-bar" style="--white-pct: 50%;" title="Évaluation Stockfish">
                     <div class="cc-eval-fill-white" id="cc-review-eval-white"></div>
                     <span class="cc-eval-score" id="cc-review-eval-score">0.0</span>
                 </div>
@@ -792,6 +792,9 @@
             <div class="cc-eval-chart-box" id="eval-graph-container">
                 <canvas id="eval-chart" aria-label="Courbe d'évaluation"></canvas>
             </div>
+
+            <!-- Panneau barre d'évaluation 5 couleurs -->
+            <div id="review-eval5-panel" class="eval5-panel eval5-panel-compact" aria-label="Décomposition d'évaluation 5 couleurs"></div>
 
             <!-- Onglets Bilan / Coups -->
             <div class="cc-bilan-tabs" role="tablist">

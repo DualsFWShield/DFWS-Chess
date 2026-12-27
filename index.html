@@ -87,8 +87,8 @@
             <!-- Center Panel: Chess Board -->
             <section class="board-panel">
                 <div class="board-container">
-                    <!-- Progress Bar Overlay -->
-                    <div id="progress-bar-wrapper" class="progress-wrapper">
+                    <!-- 5-Color Strategic Evaluation Bar (Classic / 5 Colors) -->
+                    <div id="progress-bar-wrapper" class="progress-wrapper ev5-bar" aria-label="Barre d'évaluation">
                         <div id="white-progress" class="progress-fill white"></div>
                         <div id="black-progress" class="progress-fill black"></div>
                         <span id="score-advantage" class="score-pill">0.0</span>
@@ -138,6 +138,8 @@
                     <button id="export-button" class="ctrl-btn" title="Exporter PGN" disabled><i
                             class="fas fa-download"></i></button>
                 </div>
+
+                <section id="eval5-panel" class="eval5-panel" aria-label="Décomposition d'évaluation 5 couleurs"></section>
 
                 <div id="p2p-chat-card" class="chat-card hidden">
                     <h3><i class="fas fa-comments"></i> Discussion <span id="p2p-chat-unread" class="chat-unread hidden">0</span></h3>
@@ -197,35 +199,60 @@
                     </div>
                 </div>
 
+                <!-- Local Human Options (Tabletop Mode) -->
+                <div id="human-options-section" class="menu-section" style="display: none;">
+                    <div class="setting-row menu-table-mode-box">
+                        <div class="setting-label">
+                            <span><i class="fas fa-tablet-screen-button"></i> Mode table (face à face)</span>
+                            <small>Blancs et Noirs restent fixes de leur côté ; les pièces tournent à 180° à chaque tour.</small>
+                        </div>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="menu-table-mode-toggle">
+                            <label for="menu-table-mode-toggle"></label>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- AI Bot Selection (Human vs AI) -->
                 <div id="bot-section" class="menu-section">
-                    <h3>Adversaire</h3>
-                    <div class="bot-selector">
-                        <label class="bot-option">
-                            <input type="radio" name="ai-bot" value="stockfish" checked>
-                            <span class="bot-card">
-                                <span class="bot-avatar bot-avatar-stockfish"><i class="fas fa-robot"></i></span>
-                                <span class="bot-name">Stockfish</span>
-                            </span>
-                        </label>
-                        <label class="bot-option">
-                            <input type="radio" name="ai-bot" value="gotham">
-                            <span class="bot-card">
-                                <span class="bot-avatar"><img src="img/Gotham%20Chess.webp" alt="Gotham Chess"></span>
-                                <span class="bot-name">Gotham Chess</span>
-                            </span>
-                        </label>
-                        <label class="bot-option">
-                            <input type="radio" name="ai-bot" value="mittens">
-                            <span class="bot-card">
-                                <span class="bot-avatar"><img src="img/Mittens.webp" alt="Mittens"></span>
-                                <span class="bot-name">Mittens</span>
-                            </span>
-                        </label>
+                    <div class="bot-section-head">
+                        <h3>Adversaire</h3>
+                        <div class="color-choice bot-color-choice" role="radiogroup" aria-label="Votre couleur">
+                            <label><input type="radio" name="ai-player-color" value="white" checked><span>Blancs</span></label>
+                            <label><input type="radio" name="ai-player-color" value="random"><span>Aléa</span></label>
+                            <label><input type="radio" name="ai-player-color" value="black"><span>Noirs</span></label>
+                        </div>
                     </div>
+
+                    <div class="bot-tier-tabs" id="bot-tier-tabs" role="tablist" aria-label="Catégories de bots">
+                        <button type="button" class="bot-tier-tab active" data-tier="all">Tous</button>
+                        <button type="button" class="bot-tier-tab" data-tier="beginner">Débutant</button>
+                        <button type="button" class="bot-tier-tab" data-tier="intermediate">Intermédiaire</button>
+                        <button type="button" class="bot-tier-tab" data-tier="advanced">Avancé</button>
+                        <button type="button" class="bot-tier-tab" data-tier="master">Maître</button>
+                        <button type="button" class="bot-tier-tab" data-tier="custom">Custom</button>
+                    </div>
+
+                    <div id="preset-bot-grid" class="bot-selector bot-grid-scroll" aria-label="Bots prédéfinis"></div>
                     <div id="custom-bot-list" class="bot-selector custom-bot-list hidden" aria-label="Bots personnalisés"></div>
+
+                    <div id="selected-bot-banner" class="selected-bot-banner">
+                        <div class="selected-bot-info">
+                            <div class="selected-bot-title-row">
+                                <strong id="selected-bot-name">Stockfish</strong>
+                                <span class="cb-badge cb-elo" id="selected-bot-elo">~900 Elo</span>
+                                <span class="cb-badge cb-style" id="selected-bot-badge">Adaptatif</span>
+                            </div>
+                            <p id="selected-bot-bio">Moteur Stockfish 19 pur réglable du niveau 1 au niveau 10.</p>
+                            <div class="selected-bot-traits" id="selected-bot-traits"></div>
+                        </div>
+                        <button type="button" id="inspect-selected-bot-btn" class="btn secondary-btn bot-dna-btn" title="Voir les 132 points d'analyse">
+                            <i class="fas fa-dna"></i> ADN
+                        </button>
+                    </div>
+
                     <button type="button" id="open-custom-bot-btn" class="btn secondary-btn custom-bot-add-btn">
-                        <i class="fas fa-user-plus"></i> Créer un bot custom
+                        <i class="fas fa-user-plus"></i> Créer / Cloner un bot custom
                     </button>
                 </div>
 
@@ -451,7 +478,7 @@
                     <div class="setting-row" id="table-mode-row">
                         <div class="setting-label">
                             <span>Sur une table (JcJ)</span>
-                            <small>Téléphone posé à plat : à chaque tour, le plateau pivote pour le joueur qui doit jouer (UI normale de son côté) et toutes les pièces sont orientées vers lui, sans passer le téléphone.</small>
+                            <small>Téléphone ou tablette posé à plat : un joueur de chaque côté, les Blancs et les Noirs ne changent pas de côté et les pièces tournent à 180° pour faire face au joueur dont c'est le tour.</small>
                         </div>
                         <div class="toggle-switch">
                             <input type="checkbox" id="table-mode-toggle">
@@ -525,12 +552,19 @@
     <div id="custom-bot-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="custom-bot-modal-title">
         <div class="modal-card custom-bot-modal-card">
             <div class="modal-header">
-                <h2 id="custom-bot-modal-title"><i class="fas fa-user-astronaut"></i> Créer un bot custom</h2>
+                <h2 id="custom-bot-modal-title"><i class="fas fa-user-astronaut"></i> Studio Bot Custom</h2>
                 <button type="button" class="close-modal" aria-label="Fermer">&times;</button>
             </div>
-            <p class="custom-bot-subtitle">Importez les parties récentes d'un joueur Chess.com ou Lichess pour cloner son Elo, ses ouvertures et son style de jeu.</p>
+            <p class="custom-bot-subtitle">Clonez un vrai joueur (Chess.com, Lichess, PGN) sur <strong>132 points d'analyse</strong> ou forgez un bot sur mesure avec sa personnalité.</p>
 
-            <div class="custom-bot-form">
+            <div class="cb-mode-tabs" role="tablist" aria-label="Mode de création">
+                <button type="button" class="cb-mode-tab active" data-cb-mode="import"><i class="fas fa-cloud-arrow-down"></i> Importer</button>
+                <button type="button" class="cb-mode-tab" data-cb-mode="pgn"><i class="fas fa-paste"></i> Coller PGN</button>
+                <button type="button" class="cb-mode-tab" data-cb-mode="manual"><i class="fas fa-sliders"></i> Manuel</button>
+            </div>
+
+            <!-- Import Chess.com / Lichess -->
+            <div id="cb-pane-import" class="custom-bot-form">
                 <div class="custom-bot-platforms" role="radiogroup" aria-label="Plateforme">
                     <label class="platform-pill">
                         <input type="radio" name="custom-bot-platform" value="chesscom" checked>
@@ -548,15 +582,64 @@
                         <option value="20">20 parties</option>
                         <option value="50" selected>50 parties</option>
                         <option value="100">100 parties</option>
+                        <option value="200">200 parties</option>
                     </select>
                 </div>
 
                 <button type="button" id="custom-bot-analyze-btn" class="btn primary-btn custom-bot-analyze-btn">
-                    <i class="fas fa-download"></i> Importer et analyser
+                    <i class="fas fa-download"></i> Importer et analyser (132 pts)
                 </button>
-
-                <div id="custom-bot-status" class="custom-bot-status hidden" role="status" aria-live="polite"></div>
             </div>
+
+            <!-- Paste PGN -->
+            <div id="cb-pane-pgn" class="custom-bot-form hidden">
+                <input type="text" id="custom-bot-pgn-user" class="text-input" placeholder="Pseudo exact du joueur dans le PGN" autocomplete="off" spellcheck="false">
+                <textarea id="custom-bot-pgn-text" class="p2p-code cb-textarea" rows="5" placeholder="Collez un ou plusieurs PGN complets ici..."></textarea>
+                <button type="button" id="custom-bot-pgn-btn" class="btn primary-btn custom-bot-analyze-btn">
+                    <i class="fas fa-magnifying-glass-chart"></i> Analyser les PGN (132 pts)
+                </button>
+            </div>
+
+            <!-- Manual Builder -->
+            <div id="cb-pane-manual" class="custom-bot-form hidden">
+                <div class="cb-manual-grid">
+                    <label class="cb-slider-field">
+                        <span>Nom du bot</span>
+                        <input type="text" id="cb-manual-name" class="text-input" maxlength="28" placeholder="Ex: Le Tacticien">
+                    </label>
+                    <label class="cb-slider-field">
+                        <span>Mat préféré</span>
+                        <select id="cb-manual-mate" class="custom-bot-select">
+                            <option value="mixed">Polyvalent</option>
+                            <option value="backRank">Mat du couloir</option>
+                            <option value="smothered">Mat à l’étouffée</option>
+                            <option value="queenKiss">Baiser de la Dame</option>
+                            <option value="ladder">Mat de l’escalier</option>
+                            <option value="scholarsF7">Mat sur f7 / Berger</option>
+                            <option value="rookMate">Mat de la Tour</option>
+                            <option value="minorPieceMate">Pièce mineure</option>
+                            <option value="pawnMate">Mat du Pion</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="cb-slider-field">
+                    <span>Ouvertures (1 ligne SAN par variante, optionnel)</span>
+                    <textarea id="cb-manual-lines" class="p2p-code cb-textarea" rows="2" placeholder="1. e4 e5 2. Qh5 Nc6 3. Bc4 g6 4. Qf3"></textarea>
+                </label>
+                <div class="cb-tune-grid">
+                    <label class="cb-slider-field"><span>Elo <strong id="cb-m-elo-val">1300</strong></span><input type="range" id="cb-m-elo" min="250" max="3200" step="50" value="1300"></label>
+                    <label class="cb-slider-field"><span>Blunders <strong id="cb-m-blunder-val">10%</strong></span><input type="range" id="cb-m-blunder" min="0" max="45" value="10"></label>
+                    <label class="cb-slider-field"><span>Agressivité <strong id="cb-m-agg-val">60%</strong></span><input type="range" id="cb-m-agg" min="0" max="100" value="60"></label>
+                    <label class="cb-slider-field"><span>Goût échanges <strong id="cb-m-trade-val">50%</strong></span><input type="range" id="cb-m-trade" min="0" max="100" value="50"></label>
+                    <label class="cb-slider-field"><span>Accepte trade Dame <strong id="cb-m-qtrade-val">50%</strong></span><input type="range" id="cb-m-qtrade" min="0" max="100" value="50"></label>
+                    <label class="cb-slider-field"><span>Sortie Dame tôt <strong id="cb-m-eq-val">25%</strong></span><input type="range" id="cb-m-eq" min="0" max="100" value="25"></label>
+                </div>
+                <button type="button" id="custom-bot-manual-btn" class="btn primary-btn custom-bot-analyze-btn">
+                    <i class="fas fa-wand-magic-sparkles"></i> Générer le bot &amp; l’ADN
+                </button>
+            </div>
+
+            <div id="custom-bot-status" class="custom-bot-status hidden" role="status" aria-live="polite"></div>
 
             <div id="custom-bot-preview" class="custom-bot-preview hidden">
                 <div class="custom-bot-preview-head">
@@ -567,20 +650,67 @@
                             <span class="cb-badge cb-elo" id="custom-bot-preview-elo">~1200 Elo</span>
                             <span class="cb-badge cb-level" id="custom-bot-preview-level">Niveau 5</span>
                             <span class="cb-badge cb-style" id="custom-bot-preview-style">Équilibré</span>
+                            <span class="cb-badge cb-count" id="custom-bot-preview-count">132 pts</span>
                         </div>
                     </div>
                 </div>
 
+                <div id="custom-bot-preview-pillars" class="cb-pillars-grid"></div>
                 <div id="custom-bot-preview-stats" class="custom-bot-stats-grid"></div>
                 <div id="custom-bot-preview-openings" class="custom-bot-openings"></div>
+
+                <details class="cb-tune-details">
+                    <summary><i class="fas fa-sliders"></i> Ajuster finement le comportement</summary>
+                    <div class="cb-tune-grid">
+                        <label class="cb-slider-field"><span>Elo <strong id="cb-t-elo-val">1200</strong></span><input type="range" id="cb-t-elo" min="250" max="3200" step="50" value="1200"></label>
+                        <label class="cb-slider-field"><span>Blunders <strong id="cb-t-blunder-val">8%</strong></span><input type="range" id="cb-t-blunder" min="0" max="45" value="8"></label>
+                        <label class="cb-slider-field"><span>Agressivité <strong id="cb-t-agg-val">50%</strong></span><input type="range" id="cb-t-agg" min="0" max="100" value="50"></label>
+                        <label class="cb-slider-field"><span>Échanges <strong id="cb-t-trade-val">50%</strong></span><input type="range" id="cb-t-trade" min="0" max="100" value="50"></label>
+                        <label class="cb-slider-field"><span>Trade Dame <strong id="cb-t-qtrade-val">50%</strong></span><input type="range" id="cb-t-qtrade" min="0" max="100" value="50"></label>
+                        <label class="cb-slider-field"><span>Book <strong id="cb-t-book-val">88%</strong></span><input type="range" id="cb-t-book" min="0" max="100" value="88"></label>
+                    </div>
+                    <label class="cb-slider-field">
+                        <span>Mat préféré</span>
+                        <select id="cb-t-mate" class="custom-bot-select">
+                            <option value="mixed">Polyvalent</option>
+                            <option value="backRank">Mat du couloir</option>
+                            <option value="smothered">Mat à l’étouffée</option>
+                            <option value="queenKiss">Baiser de la Dame</option>
+                            <option value="ladder">Mat de l’escalier</option>
+                            <option value="scholarsF7">Mat sur f7 / Berger</option>
+                            <option value="rookMate">Mat de la Tour</option>
+                            <option value="minorPieceMate">Pièce mineure</option>
+                            <option value="pawnMate">Mat du Pion</option>
+                        </select>
+                    </label>
+                </details>
+
+                <button type="button" id="custom-bot-open-dna-btn" class="btn secondary-btn cb-open-dna-btn">
+                    <i class="fas fa-dna"></i> Explorer les 132 points d'analyse
+                </button>
 
                 <div class="custom-bot-save-row">
                     <input type="text" id="custom-bot-name-input" class="text-input" maxlength="28" placeholder="Nom affiché du bot">
                     <button type="button" id="custom-bot-save-btn" class="btn primary-btn">
-                        <i class="fas fa-save"></i> Enregistrer ce bot
+                        <i class="fas fa-save"></i> Enregistrer
                     </button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- 132-Point Bot DNA Explorer Modal -->
+    <div id="bot-dna-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bot-dna-modal-title">
+        <div class="modal-card custom-bot-modal-card bot-dna-modal-card">
+            <div class="modal-header">
+                <h2 id="bot-dna-modal-title"><i class="fas fa-dna"></i> ADN du bot — 132 points</h2>
+                <button type="button" class="close-modal" aria-label="Fermer">&times;</button>
+            </div>
+            <div id="bot-dna-header" class="bot-dna-header"></div>
+            <div id="bot-dna-pillars" class="cb-pillars-grid"></div>
+            <input type="search" id="bot-dna-search" class="text-input" placeholder="Rechercher un indicateur (ex: blunder, dame, mat, roque...)">
+            <div id="bot-dna-cats" class="bot-dna-cats" role="tablist"></div>
+            <div id="bot-dna-grid" class="bot-dna-grid"></div>
         </div>
     </div>
 

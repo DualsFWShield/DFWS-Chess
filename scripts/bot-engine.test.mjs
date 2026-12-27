@@ -2,15 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from '../chess.js';
 import {
+    ANALYSIS_CATEGORIES,
+    ANALYSIS_POINTS_CATALOG,
     DIFFICULTY_PROFILES,
     getDifficultyProfile,
+    getEngineConfigForBot,
     eloToDifficultyLevel,
     parseMultiPVInfo,
     chooseBotMove,
+    scoreStyleBias,
     simplifyFenKey,
     analyzePlayerGames,
+    parseMultiPgnGames,
+    buildManualCustomBot,
+    applyStyleOverridesToBot,
+    getBotAnalysisReport,
     buildCustomBotFromAnalysis
 } from '../bot-engine.js';
+import { PRESET_BOTS, getPresetBot, pickBotDialogue } from '../bot-presets.js';
 
 test('difficulty profiles strictly scale from beginner to grandmaster', () => {
     assert.equal(DIFFICULTY_PROFILES.length, 10);
@@ -142,4 +151,148 @@ test('analyzePlayerGames extracts ratings, openings, book and style profile', ()
     assert.equal(bot.isCustom, true);
     assert.equal(bot.displayName, 'Clone Hero');
     assert.ok(bot.id.startsWith('custom_chesscom_'));
+});
+
+test('ANALYSIS_POINTS_CATALOG exposes 132 unique points across 12 categories', () => {
+    assert.equal(ANALYSIS_CATEGORIES.length, 12);
+    assert.ok(ANALYSIS_POINTS_CATALOG.length >= 130, `expected >=130 points, got ${ANALYSIS_POINTS_CATALOG.length}`);
+    assert.equal(ANALYSIS_POINTS_CATALOG.length, 132);
+    const ids = new Set(ANALYSIS_POINTS_CATALOG.map(p => p.id));
+    assert.equal(ids.size, ANALYSIS_POINTS_CATALOG.length);
+});
+
+test('analyzePlayerGames populates all 132 points including checkmates, blunders, exchanges and queen trades', () => {
+    const games = [
+        // Scholar's mate win on f7 by TestHero
+        {
+            white: 'TestHero',
+            black: 'Victim1',
+            whiteRating: 1100,
+            pgn: '[Event "Scholar"]\n[White "TestHero"]\n[Black "Victim1"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0'
+        },
+        // Queen trade accepted game
+        {
+            white: 'OppQ',
+            black: 'TestHero',
+            blackRating: 1200,
+            pgn: '[Event "QTrade"]\n[White "OppQ"]\n[Black "TestHero"]\n[Result "0-1"]\n\n1. d4 d5 2. Nf3 Nf6 3. e3 e6 4. c4 dxc4 5. Bxc4 c5 6. O-O a6 7. Qe2 b5 8. Bb3 Bb7 9. dxc5 Bxc5 10. Nc3 Nbd7 11. e4 Qc7 12. e5 Ng4 13. Bf4 O-O 14. h3 Bxf3 15. Qxf3 Ngxe5 16. Qg3 Bd6 17. Rad1 Rad8 18. Rxd6 Qxd6 19. Rd1 Qc7 20. Rxd7 Qxd7 21. Bxe5 f6 0-1'
+        },
+        // Back-rank mate win
+        {
+            white: 'TestHero',
+            black: 'Victim2',
+            whiteRating: 1150,
+            pgn: '[Event "BackRank"]\n[White "TestHero"]\n[Black "Victim2"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Be7 6. Be2 O-O 7. O-O Re8 8. Re1 Bf8 9. Bf1 c6 10. a4 Nbd7 11. Bf4 Nc5 12. f3 Nh5 13. Be3 g6 14. Qd2 Bg7 15. Rad1 a5 16. Nb3 Nxb3 17. cxb3 Be6 18. Bc4 Qc7 19. Qxd6 Qxd6 20. Rxd6 1-0'
+        }
+    ];
+
+    const analysis = analyzePlayerGames({
+        username: 'TestHero',
+        platform: 'pgn',
+        games,
+        ChessClass: Chess
+    });
+
+    assert.equal(analysis.analysisCount, 132);
+    for (const def of ANALYSIS_POINTS_CATALOG) {
+        assert.notEqual(analysis.analysisPoints[def.id], undefined, `missing analysis point: ${def.id}`);
+    }
+    assert.ok(analysis.mateBreakdown.scholarsF7 >= 1, 'should detect scholar f7 checkmate');
+    assert.equal(analysis.preferredMatePattern, 'scholarsF7');
+
+    const report = getBotAnalysisReport(analysis);
+    assert.equal(report.totalPoints, 132);
+    assert.equal(report.pillars.length, 8);
+    assert.equal(report.categories.length, 12);
+});
+
+test('parseMultiPgnGames, buildManualCustomBot and applyStyleOverridesToBot work end-to-end', () => {
+    const pgnBundle = `[Event "G1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0\n\n[Event "G2"]\n[White "Bob"]\n[Black "Alice"]\n[Result "0-1"]\n\n1. d4 d5 2. c4 e6 3. Nc3 Nf6 0-1`;
+    const parsed = parseMultiPgnGames(pgnBundle);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].white, 'Alice');
+    assert.equal(parsed[1].black, 'Alice');
+
+    const manual = buildManualCustomBot({
+        displayName: 'Mon Tacticien',
+        rating: 1450,
+        blunderPct: 6,
+        aggressionPct: 80,
+        tradePct: 30,
+        queenTradeAcceptPct: 20,
+        earlyQueenPct: 75,
+        preferredMatePattern: 'smothered',
+        openingLine: '1. e4 e5 2. Qh5 Nc6 3. Bc4'
+    }, Chess);
+    assert.equal(manual.isCustom, true);
+    assert.equal(manual.rating, 1450);
+    assert.ok(manual.bookPositions >= 4);
+    assert.equal(manual.analysisPoints.preferredMatePattern, 'Mat à l’étouffée');
+
+    const tuned = applyStyleOverridesToBot(manual, {
+        rating: 2100,
+        blunderPct: 1,
+        queenTradeAcceptPct: 90,
+        preferredMatePattern: 'backRank'
+    });
+    assert.equal(tuned.rating, 2100);
+    assert.equal(tuned.analysisPoints.queenTradeAcceptanceRate, 90);
+    assert.equal(tuned.analysisPoints.preferredMatePattern, 'Mat du couloir');
+});
+
+test('scoreStyleBias strongly distinguishes queen trade acceptance vs refusal and early queen sorties', () => {
+    // Position where queens face each other on d-file (d1 vs d8)
+    const fen = '3qk3/8/8/8/8/8/8/3QK3 w - - 0 12';
+    const game = new Chess(fen);
+    const moves = game.moves({ verbose: true });
+    const qTrade = moves.find(m => m.san === 'Qxd8+');
+    const qRetreat = moves.find(m => m.san === 'Qa4' || m.san === 'Qd3' || m.san === 'Qb3');
+    assert.ok(qTrade && qRetreat);
+
+    const accepterStyle = { queenTradeAcceptance: 0.95, queenTradeInitiation: 0.85, tradeTendency: 0.8 };
+    const refuserStyle = { queenTradeAcceptance: 0.05, queenTradeInitiation: 0.05, tradeTendency: 0.2 };
+    const ctx = { fen, queenOffered: true, materialDiff: 0 };
+
+    assert.ok(scoreStyleBias(qTrade, accepterStyle, 22, ctx) > scoreStyleBias(qTrade, refuserStyle, 22, ctx));
+    assert.ok(scoreStyleBias(qRetreat, refuserStyle, 22, ctx) > scoreStyleBias(qRetreat, accepterStyle, 22, ctx));
+
+    // Early queen sortie preference (e.g. Nelson)
+    const startGame = new Chess();
+    startGame.move('e4');
+    startGame.move('e5');
+    const earlyQ = startGame.moves({ verbose: true }).find(m => m.san === 'Qh5');
+    const nf3 = startGame.moves({ verbose: true }).find(m => m.san === 'Nf3');
+    assert.ok(earlyQ && nf3);
+    assert.ok(
+        scoreStyleBias(earlyQ, { earlyQueenSortieRate: 0.95 }, 2) >
+        scoreStyleBias(earlyQ, { earlyQueenSortieRate: 0.05 }, 2)
+    );
+});
+
+test('all 15 preset bots compile legal opening books, have 132-point DNA, Elo calibration and dialogue', () => {
+    assert.equal(PRESET_BOTS.length, 15);
+    const ids = new Set();
+    for (const raw of PRESET_BOTS) {
+        assert.ok(!ids.has(raw.id), `duplicate bot id: ${raw.id}`);
+        ids.add(raw.id);
+        const compiled = getPresetBot(raw.id, Chess);
+        assert.ok(compiled.displayName.length > 0);
+        const line = pickBotDialogue(compiled, 'start');
+        assert.ok(line.length > 0, `${raw.id} should have start dialogue`);
+
+        if (raw.id !== 'stockfish') {
+            assert.ok(compiled.bookPositions > 0, `${raw.id} should compile opening book`);
+            assert.equal(compiled.analysisCount, 132);
+            const report = getBotAnalysisReport(compiled);
+            assert.equal(report.totalPoints, 132);
+            const cfg = getEngineConfigForBot(compiled);
+            assert.ok(cfg.effectiveElo >= 200 && cfg.effectiveElo <= 3400);
+        }
+    }
+    // Sven loves queen trades while Nelson avoids them
+    const sven = getPresetBot('sven', Chess);
+    const nelson = getPresetBot('nelson', Chess);
+    assert.ok(sven.style.queenTradeAcceptance > 0.8);
+    assert.ok(nelson.style.queenTradeAcceptance < 0.2);
+    assert.ok(nelson.style.earlyQueenSortieRate > 0.8);
 });

@@ -36,12 +36,73 @@ export function clampNumber(value, min, max, fallback = 0) {
     return Math.min(max, Math.max(min, n));
 }
 
+export function normalizeWinnerColor(value) {
+    if (value === null || value === undefined) return null;
+    const raw = String(value).trim().toLowerCase();
+    if (raw === 'w' || raw === 'white') return 'w';
+    if (raw === 'b' || raw === 'black') return 'b';
+    if (raw === 'draw' || raw === '1/2-1/2') return 'draw';
+    return null;
+}
+
 export function otherColor(color) {
-    return color === 'w' ? 'b' : 'w';
+    return normalizeWinnerColor(color) === 'w' ? 'b' : 'w';
 }
 
 export function colorName(color) {
-    return color === 'w' ? 'Blancs' : 'Noirs';
+    const norm = normalizeWinnerColor(color);
+    return norm === 'w' ? 'Blancs' : 'Noirs';
+}
+
+export function resolveGameOutcome({
+    winner,
+    reason = '',
+    mode = 'ai',
+    aiColor = 'black',
+    isOnline = false,
+    p2pLocalColor = null
+} = {}) {
+    const normWinner = normalizeWinnerColor(winner) || 'draw';
+    const wireWinner = normWinner === 'w' ? 'white' : (normWinner === 'b' ? 'black' : 'draw');
+    let localColor = null;
+    if (isOnline) {
+        const onlineLocal = normalizeWinnerColor(p2pLocalColor);
+        localColor = (onlineLocal === 'w' || onlineLocal === 'b') ? onlineLocal : null;
+    } else if (mode === 'ai') {
+        const botColor = normalizeWinnerColor(aiColor);
+        localColor = botColor === 'w' ? 'b' : 'w';
+    }
+
+    let outcome;
+    let title;
+    let sound;
+    if (normWinner === 'draw') {
+        outcome = 'draw';
+        title = 'Partie nulle';
+        sound = 'draw';
+    } else if (localColor) {
+        outcome = normWinner === localColor ? 'win' : 'lose';
+        title = outcome === 'win' ? 'Victoire !' : 'Défaite';
+        sound = outcome === 'win' ? 'win' : 'lose';
+    } else {
+        outcome = 'neutral';
+        title = (normWinner === 'w' ? 'Les Blancs' : 'Les Noirs') + ' gagnent !';
+        sound = 'win';
+    }
+
+    const statusText = normWinner === 'draw'
+        ? `Partie nulle (${reason})`
+        : `${colorName(normWinner)} gagnent (${reason})`;
+
+    return {
+        winner: normWinner,
+        wireWinner,
+        localColor,
+        outcome,
+        title,
+        statusText,
+        sound
+    };
 }
 
 export function sanitizeName(name, fallback = 'Joueur') {
