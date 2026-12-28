@@ -61,6 +61,10 @@ export const REVIEW_OPENING_BOOK = [
     ['e4', 'Nf6', 'e5', 'Nd5', 'd4', 'd6'],
     ['e4', 'd6', 'd4', 'Nf6', 'Nc3', 'g6'],
     ['e4', 'g6', 'd4', 'Bg7', 'Nc3', 'd6'],
+    ['e4', 'Nc6', 'd4', 'd5', 'e5', 'Bf5'],
+    ['e4', 'Nc6', 'd4', 'e5'],
+    ['e4', 'Nc6', 'Nf3', 'e5'],
+    ['e4', 'b6', 'd4', 'Bb7'],
     // Closed & Indian games (1. d4)
     ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Be7'],
     ['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'dxc4'],
@@ -115,8 +119,8 @@ export function countOpeningBookPlies(sanHistory) {
         if (matched > maxBook) maxBook = matched;
     }
 
-    if (maxBook === 0 && FIRST_WHITE_BOOK.has(cleaned[0])) {
-        maxBook = 1;
+    if (maxBook <= 1 && FIRST_WHITE_BOOK.has(cleaned[0])) {
+        maxBook = Math.max(maxBook, 1);
         if (cleaned.length >= 2 && FIRST_BLACK_BOOK.has(cleaned[1])) {
             maxBook = 2;
         }
@@ -595,4 +599,257 @@ export function estimateGameRating(accuracy, stats = null) {
     }
 
     return Math.max(200, Math.min(3000, Math.round(rating / 10) * 10));
+}
+
+export const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+const CAPTURE_SORT_ORDER = ['q', 'r', 'b', 'n', 'p'];
+const START_PIECE_COUNTS = { q: 1, r: 2, b: 2, n: 2, p: 8 };
+
+/**
+ * Checks whether a string looks like a valid FEN position (4 to 6 space-separated fields).
+ */
+export function isLikelyFen(input) {
+    if (typeof input !== 'string') return false;
+    const trimmed = input.trim();
+    if (!trimmed || trimmed.includes('\n')) return false;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 4 || parts.length > 6) return false;
+    const ranks = parts[0].split('/');
+    if (ranks.length !== 8) return false;
+    for (const rank of ranks) {
+        let count = 0;
+        for (const ch of rank) {
+            if (ch >= '1' && ch <= '8') {
+                count += parseInt(ch, 10);
+            } else if (/^[pnbrqkPNBRQK]$/.test(ch)) {
+                count += 1;
+            } else {
+                return false;
+            }
+        }
+        if (count !== 8) return false;
+    }
+    return parts[1] === 'w' || parts[1] === 'b';
+}
+
+/**
+ * Formats a White-perspective evaluation as a PGN `[%eval ...]` comment tag.
+ */
+export function formatPgnEvalComment(whiteEval) {
+    const parsed = parseWhiteEval(whiteEval);
+    if (!parsed.valid) return null;
+    if (parsed.isMate) {
+        if (parsed.mateMoves === 0) {
+            return parsed.winner === 'w' ? '[%eval #0]' : '[%eval #-0]';
+        }
+        return parsed.winner === 'w'
+            ? `[%eval #${parsed.mateMoves}]`
+            : `[%eval #-${parsed.mateMoves}]`;
+    }
+    const val = parsed.whitePawns;
+    const sign = val > 0 ? '+' : '';
+    const formatted = Math.abs(val) < 0.005 ? '0.00' : `${sign}${val.toFixed(2)}`;
+    return `[%eval ${formatted}]`;
+}
+
+function normalizeFenCore(fen) {
+    if (typeof fen !== 'string') return '';
+    return fen.trim().split(/\s+/).slice(0, 4).join(' ');
+}
+
+function todayPgnDate() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}.${m}.${day}`;
+}
+
+/**
+ * Builds a clean standard PGN string from history, optional custom starting FEN,
+ * and optional Stockfish `[%eval ...]` annotations.
+ */
+export function buildExportPgn({
+    history = [],
+    headers = {},
+    initialFen = STANDARD_START_FEN,
+    analysisData = [],
+    includeEvals = false,
+    finalResult = null
+} = {}) {
+    const safeInitialFen = (typeof initialFen === 'string' && initialFen.trim())
+        ? initialFen.trim()
+        : STANDARD_START_FEN;
+    const isCustomFen = normalizeFenCore(safeInitialFen) !== normalizeFenCore(STANDARD_START_FEN);
+
+    const lastEval = history.length > 0 ? analysisData[history.length]?.eval_before : null;
+    let resolvedResult = finalResult || headers.Result || '*';
+    if (resolvedResult === '*' && typeof lastEval === 'string') {
+        const parsedLast = parseWhiteEval(lastEval);
+        if (parsedLast.isMate && parsedLast.mateMoves === 0) {
+            resolvedResult = parsedLast.winner === 'w' ? '1-0' : '0-1';
+        }
+    }
+
+    const outHeaders = [];
+    const pushHeader = (key, value) => {
+        if (value === undefined || value === null || value === '') return;
+        const cleanVal = String(value).replace(/"/g, "'");
+        outHeaders.push(`[${key} "${cleanVal}"]`);
+    };
+
+    pushHeader('Event', headers.Event || 'Partie d’analyse DFWChess');
+    pushHeader('Site', headers.Site || 'DFWChess');
+    pushHeader('Date', headers.Date || todayPgnDate());
+    pushHeader('Round', headers.Round || '?');
+    pushHeader('White', headers.White || 'Blancs');
+    pushHeader('Black', headers.Black || 'Noirs');
+    if (headers.WhiteElo) pushHeader('WhiteElo', headers.WhiteElo);
+    if (headers.BlackElo) pushHeader('BlackElo', headers.BlackElo);
+    pushHeader('Result', resolvedResult);
+    if (headers.ECO) pushHeader('ECO', headers.ECO);
+    if (headers.Opening) pushHeader('Opening', headers.Opening);
+    if (isCustomFen) {
+        pushHeader('SetUp', '1');
+        pushHeader('FEN', safeInitialFen);
+    }
+
+    const fenParts = safeInitialFen.split(/\s+/);
+    let moveNumber = Math.max(1, parseInt(fenParts[5], 10) || 1);
+    let needBlackEllipsis = fenParts[1] === 'b';
+    const tokens = [];
+
+    for (let i = 0; i < history.length; i++) {
+        const move = history[i];
+        if (!move || !move.san) continue;
+        const color = move.color || (i % 2 === 0 ? (fenParts[1] === 'b' ? 'b' : 'w') : (fenParts[1] === 'b' ? 'w' : 'b'));
+        let hasCommentAfter = false;
+
+        if (color === 'w') {
+            tokens.push(`${moveNumber}. ${move.san}`);
+            needBlackEllipsis = false;
+        } else {
+            if (i === 0 || needBlackEllipsis) {
+                tokens.push(`${moveNumber}... ${move.san}`);
+                needBlackEllipsis = false;
+            } else {
+                tokens.push(move.san);
+            }
+            moveNumber++;
+        }
+
+        if (includeEvals) {
+            const evalTag = formatPgnEvalComment(analysisData[i + 1]?.eval_before);
+            if (evalTag) {
+                tokens.push(`{ ${evalTag} }`);
+                hasCommentAfter = true;
+            }
+        }
+        if (color === 'w' && hasCommentAfter) {
+            needBlackEllipsis = true;
+        }
+    }
+
+    tokens.push(resolvedResult);
+    return `${outHeaders.join('\n')}\n\n${tokens.join(' ')}`;
+}
+
+/**
+ * Generates a structured French text summary of a game review for sharing.
+ */
+export function buildReviewSummaryText({
+    headers = {},
+    accuracyWhite = null,
+    accuracyBlack = null,
+    eloWhite = null,
+    eloBlack = null,
+    opening = {},
+    countsWhite = {},
+    countsBlack = {},
+    pgn = ''
+} = {}) {
+    const whiteName = headers.White || 'Blancs';
+    const blackName = headers.Black || 'Noirs';
+    const lines = [
+        `=== Bilan DFWChess : ${whiteName} vs ${blackName} ===`
+    ];
+    if (opening?.white) lines.push(`Ouverture : ${opening.white}`);
+    const fmtAcc = (v) => (typeof v === 'number' && Number.isFinite(v)) ? `${v.toFixed(1)}%` : '—';
+    lines.push(`Précision : Blancs ${fmtAcc(accuracyWhite)} | Noirs ${fmtAcc(accuracyBlack)}`);
+    lines.push(`Classement estimé : Blancs ${eloWhite ?? '—'} | Noirs ${eloBlack ?? '—'}`);
+
+    const summaryKeys = [
+        ['Brillant', 'Brillant'],
+        ['Très bon', 'Excellent'],
+        ['Meilleur', 'Meilleur'],
+        ['Excellent', 'Très bien'],
+        ['Bon', 'Bon'],
+        ['Théorique', 'Théorique'],
+        ['Imprécision', 'Imprécision'],
+        ['Erreur', 'Erreur'],
+        ['Manqué', 'Manqué'],
+        ['Gaffe', 'Gaffe']
+    ];
+    lines.push('');
+    lines.push('Statistiques des coups (Blancs / Noirs) :');
+    for (const [key, label] of summaryKeys) {
+        const w = countsWhite[key] || 0;
+        const b = countsBlack[key] || 0;
+        if (w > 0 || b > 0) {
+            lines.push(`- ${label} : ${w} / ${b}`);
+        }
+    }
+    if (pgn) {
+        lines.push('');
+        lines.push(pgn.trim());
+    }
+    return lines.join('\n');
+}
+
+/**
+ * Computes captured pieces (sorted q, r, b, n, p) and net material difference
+ * (`whiteMaterial - blackMaterial`) from a FEN position.
+ */
+export function computeCapturedAndMaterial(ChessCtor, fen) {
+    const empty = { capturedByWhite: [], capturedByBlack: [], materialDiff: 0 };
+    if (!ChessCtor || !fen) return empty;
+    let board;
+    try {
+        board = new ChessCtor(fen).board();
+    } catch {
+        return empty;
+    }
+
+    const present = {
+        w: { q: 0, r: 0, b: 0, n: 0, p: 0 },
+        b: { q: 0, r: 0, b: 0, n: 0, p: 0 }
+    };
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const pc = board[r]?.[c];
+            if (!pc || pc.type === 'k') continue;
+            if (present[pc.color]?.[pc.type] !== undefined) {
+                present[pc.color][pc.type]++;
+            }
+        }
+    }
+
+    const capturedByWhite = [];
+    const capturedByBlack = [];
+    for (const type of CAPTURE_SORT_ORDER) {
+        const missingBlack = Math.max(0, START_PIECE_COUNTS[type] - present.b[type]);
+        const missingWhite = Math.max(0, START_PIECE_COUNTS[type] - present.w[type]);
+        for (let i = 0; i < missingBlack; i++) capturedByWhite.push(type);
+        for (let i = 0; i < missingWhite; i++) capturedByBlack.push(type);
+    }
+
+    const whiteMat = CAPTURE_SORT_ORDER.reduce((sum, t) => sum + present.w[t] * PIECE_VALUES[t], 0);
+    const blackMat = CAPTURE_SORT_ORDER.reduce((sum, t) => sum + present.b[t] * PIECE_VALUES[t], 0);
+
+    return {
+        capturedByWhite,
+        capturedByBlack,
+        materialDiff: whiteMat - blackMat
+    };
 }

@@ -58,10 +58,12 @@ import {
 import { buildArrowPolygonPoints } from './arrow-geometry.js';
 import { evaluatePosition } from './evalEngine.js';
 import { createFiveColorEvalBar } from './evalBar.js';
+import { createLiveAnalysisPanel } from './live-analysis.js';
 
 // --- Game State & Configuration ---
 let game = null;
 let evalBarController = null;
+let liveAnalysisController = null;
 let boardConfig = {
     orientation: 'white',
     style: 'png', // 'png' or 'ascii'
@@ -330,6 +332,14 @@ function initUI() {
         evalBarController?.setPerspective(evalSideSelect.value);
     });
     syncEvalSettingsControls(evalBarController.getState());
+    liveAnalysisController = createLiveAnalysisPanel({
+        containerEl: document.getElementById('live-analysis-panel'),
+        getFen: () => (game ? game.fen() : null),
+        storagePrefix: 'dfwchess_play_la',
+        defaultEnabled: false,
+        defaultLines: 3,
+        defaultDepth: 20
+    });
     if (game) updateProgressBar();
 
     // Close Modals
@@ -1955,6 +1965,7 @@ function updateCapturedPieces() {
 
 function updateProgressBar() {
     if (!game || !gameSettings.showEvalBar) return;
+    liveAnalysisController?.setPosition(game.fen());
     const evalResult = evaluatePosition(game);
     if (evalBarController) {
         evalBarController.update(evalResult, { orientation: boardConfig.orientation });

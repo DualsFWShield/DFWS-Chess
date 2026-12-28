@@ -90,6 +90,34 @@ export function formatCriterionScore(scorePawns) {
     return `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
 }
 
+function formatPanelCriterionValue(scorePawns) {
+    const val = Number(scorePawns);
+    if (!Number.isFinite(val) || Math.abs(val) <= 0.1) return 'égal';
+    return `${val > 0 ? '+' : ''}${val.toFixed(1).replace('.', ',')}`;
+}
+
+/**
+ * Computes geometry for a centered diverging horizontal meter bar (0 at 50%).
+ * Positive advantages extend rightward from 50%; negative extend leftward.
+ */
+export function computeDivergingBarMetrics(scorePawns, { scale = 3.0 } = {}) {
+    const score = Number(scorePawns);
+    if (!Number.isFinite(score) || Math.abs(score) <= 0.1) {
+        return { side: 'even', leftPct: 50, widthPct: 0 };
+    }
+    const safeScale = Math.max(0.5, Number(scale) || 3.0);
+    const mag = Math.tanh(Math.abs(score) / safeScale);
+    const widthPct = Number(Math.max(4, Math.min(50, mag * 50)).toFixed(2));
+    if (score > 0.1) {
+        return { side: 'positive', leftPct: 50, widthPct };
+    }
+    return {
+        side: 'negative',
+        leftPct: Number((50 - widthPct).toFixed(2)),
+        widthPct
+    };
+}
+
 export function formatTotalScore(scorePawns, { isCheckmate = false } = {}) {
     const val = Number(scorePawns) || 0;
     if (isCheckmate) return val >= 0 ? '#' : '-#';
@@ -240,40 +268,52 @@ export function createFiveColorEvalBar({
         });
     };
 
+    let captionEl = null;
+
     if (panelEl) {
         panelEl.classList.add('ev5-panel');
         const toggleId = `${storagePrefix}-toggle`;
+        const miniBarHtml = EVAL_CRITERIA
+            .map((c) => `<span style="background:${c.color};"></span>`)
+            .join('');
 
         panelEl.innerHTML = `
             <div class="ev5-controls">
                 <label class="ev5-toggle" for="${toggleId}">
+                    <span class="ev5-mini-bar" aria-hidden="true">${miniBarHtml}</span>
+                    <span class="ev5-toggle-text">Barre en 5 couleurs</span>
                     <input type="checkbox" id="${toggleId}" class="ev5-toggle-input">
                     <span class="ev5-toggle-track" aria-hidden="true"><span class="ev5-toggle-thumb"></span></span>
-                    <span class="ev5-toggle-text">5 couleurs</span>
                 </label>
                 <div class="ev5-side-selector" role="group" aria-label="Camp analysé">
-                    <button type="button" class="ev5-side-btn" data-side="w">Les Blancs</button>
-                    <button type="button" class="ev5-side-btn" data-side="b">Les Noirs</button>
+                    <button type="button" class="ev5-side-btn" data-side="w">Pour les Blancs</button>
+                    <button type="button" class="ev5-side-btn" data-side="b">Pour les Noirs</button>
                 </div>
             </div>
-            <div class="ev5-scores-grid" role="list" aria-label="Scores détaillés des 5 critères"></div>
+            <div class="ev5-rows ev5-scores-grid" role="list" aria-label="Scores détaillés des 5 critères"></div>
+            <p class="ev5-caption"></p>
         `;
 
         toggleInput = panelEl.querySelector('.ev5-toggle-input');
         whiteBtn = panelEl.querySelector('[data-side="w"]');
         blackBtn = panelEl.querySelector('[data-side="b"]');
-        const gridEl = panelEl.querySelector('.ev5-scores-grid');
+        const gridEl = panelEl.querySelector('.ev5-rows');
+        captionEl = panelEl.querySelector('.ev5-caption');
 
         for (const c of EVAL_CRITERIA) {
             const col = document.createElement('div');
-            col.className = 'ev5-score-col';
+            col.className = 'ev5-score-col ev5-row';
             col.dataset.criterion = c.id;
             col.setAttribute('role', 'listitem');
             col.style.setProperty('--ev5-color', c.color);
             col.innerHTML = `
-                <span class="ev5-col-swatch" aria-hidden="true"></span>
-                <span class="ev5-col-label">${c.shortLabel}</span>
-                <span class="ev5-col-value">Égal</span>
+                <span class="ev5-row-dot ev5-col-swatch" aria-hidden="true"></span>
+                <span class="ev5-row-label ev5-col-label">${c.label}</span>
+                <div class="ev5-meter-track" aria-hidden="true">
+                    <span class="ev5-meter-center"></span>
+                    <span class="ev5-meter-fill"></span>
+                </div>
+                <span class="ev5-col-value">égal</span>
             `;
             col.title = c.label;
             col.addEventListener('mouseenter', () => setHighlight(c.id));
@@ -356,11 +396,24 @@ export function createFiveColorEvalBar({
                 const col = colEls.get(seg.id);
                 if (!col) continue;
                 const valEl = col.querySelector('.ev5-col-value');
-                if (valEl) valEl.textContent = seg.formatted;
+                const fillEl = col.querySelector('.ev5-meter-fill');
+                const meter = computeDivergingBarMetrics(seg.score);
+                if (valEl) valEl.textContent = formatPanelCriterionValue(seg.score);
+                if (fillEl) {
+                    fillEl.style.left = `${meter.leftPct}%`;
+                    fillEl.style.width = `${meter.widthPct}%`;
+                    fillEl.classList.toggle('is-positive', meter.side === 'positive');
+                    fillEl.classList.toggle('is-negative', meter.side === 'negative');
+                    fillEl.classList.toggle('is-even', meter.side === 'even');
+                }
                 col.classList.toggle('is-positive', seg.score > 0.1);
                 col.classList.toggle('is-negative', seg.score < -0.1);
                 col.classList.toggle('is-even', Math.abs(seg.score) <= 0.1);
-                col.title = `${seg.label} : ${seg.formatted} (${seg.sharePct.toFixed(0)}% du segment)`;
+                col.title = `${seg.label} : ${formatPanelCriterionValue(seg.score)} (${seg.sharePct.toFixed(0)}% du segment)`;
+            }
+            if (captionEl) {
+                const oppLabel = state.perspective === 'w' ? 'les Noirs' : 'les Blancs';
+                captionEl.textContent = `La hauteur dit qui est mieux. Les couleurs disent pourquoi. Chiffres : l'écart avec ${oppLabel}.`;
             }
         }
 

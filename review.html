@@ -660,6 +660,51 @@
 </head>
 
 <body class="review-page">
+    <!-- Modale d'export PGN / FEN / Résumé / JSON -->
+    <div class="cc-modal-backdrop hidden" id="cc-export-modal" role="dialog" aria-modal="true" aria-label="Exporter la partie">
+        <div class="cc-modal-card cc-export-card">
+            <div class="cc-export-header">
+                <h3 style="margin:0;">Exporter la partie</h3>
+                <button type="button" id="cc-close-export-btn" class="cc-icon-btn" title="Fermer" aria-label="Fermer la fenêtre d'export"><i class="fas fa-times" aria-hidden="true"></i></button>
+            </div>
+
+            <div class="cc-export-section">
+                <label class="cc-export-checkbox" for="cc-export-include-evals">
+                    <input type="checkbox" id="cc-export-include-evals">
+                    <span>Inclure les évaluations Stockfish (<code>[%eval]</code>)</span>
+                </label>
+                <label for="cc-export-pgn" class="cc-export-label">PGN</label>
+                <textarea id="cc-export-pgn" rows="5" readonly aria-label="PGN exporté"></textarea>
+                <div class="cc-export-actions">
+                    <button type="button" id="cc-copy-pgn-btn" class="btn primary-btn"><i class="fas fa-copy" aria-hidden="true"></i> Copier PGN</button>
+                    <button type="button" id="cc-download-pgn-btn" class="btn secondary-btn"><i class="fas fa-download" aria-hidden="true"></i> Télécharger .pgn</button>
+                </div>
+            </div>
+
+            <div class="cc-export-section">
+                <label for="cc-export-fen" class="cc-export-label">Position FEN actuelle</label>
+                <div class="cc-export-fen-row">
+                    <input type="text" id="cc-export-fen" readonly aria-label="FEN courant">
+                    <button type="button" id="cc-copy-fen-btn" class="btn secondary-btn"><i class="fas fa-copy" aria-hidden="true"></i> Copier FEN</button>
+                </div>
+            </div>
+
+            <div class="cc-export-actions cc-export-bottom-actions">
+                <button type="button" id="cc-copy-summary-btn" class="btn secondary-btn"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Copier le résumé</button>
+                <button type="button" id="cc-download-json-btn" class="btn secondary-btn"><i class="fas fa-file-code" aria-hidden="true"></i> Télécharger JSON</button>
+            </div>
+            <div id="cc-export-feedback" class="cc-export-feedback" aria-live="polite"></div>
+        </div>
+    </div>
+
+    <!-- Modale visuelle de promotion -->
+    <div class="cc-modal-backdrop hidden" id="cc-review-promotion-modal" role="dialog" aria-modal="true" aria-label="Promotion du pion">
+        <div class="cc-modal-card cc-promo-card">
+            <h3 style="margin:0 0 12px;text-align:center;">Choisir la promotion</h3>
+            <div class="cc-promo-grid" id="cc-review-promo-grid"></div>
+        </div>
+    </div>
+
     <script>(function(){try{var d=JSON.parse(localStorage.getItem('dfws_theme_v1_dfwchess')||'{}');var t=localStorage.getItem('chess-theme')||localStorage.getItem('theme')||(d.preset==='light'||d.scheme==='light'?'light':'dark');if(t==='light')document.body.classList.add('light-theme');}catch(_){}})();</script>
     <!-- Rail latéral gauche unifié façon chess.com -->
     <nav class="cc-rail" aria-label="Navigation principale">
@@ -686,13 +731,16 @@
         <main class="cc-review-board-col">
             <div class="cc-player-bar" id="cc-top-player-bar">
                 <div class="cc-player-left">
-                    <div class="cc-player-avatar"><i class="fas fa-chess-pawn"></i></div>
-                    <div>
-                        <span class="cc-player-name" id="cc-black-name">Noirs</span>
-                        <span class="cc-player-elo" id="cc-black-elo"></span>
+                    <div class="cc-player-avatar" id="cc-top-avatar"><i class="fas fa-chess-pawn"></i></div>
+                    <div class="cc-player-meta">
+                        <div class="cc-player-name-row">
+                            <span class="cc-player-name" id="cc-black-name">Noirs</span>
+                            <span class="cc-player-elo" id="cc-black-elo"></span>
+                        </div>
+                        <div class="cc-player-captured" id="cc-top-captured" aria-label="Pièces capturées"></div>
                     </div>
                 </div>
-                <div class="cc-player-clock"><i class="far fa-clock"></i><span>10:00</span></div>
+                <div class="cc-player-clock" id="cc-top-clock"><i class="far fa-clock"></i><span>10:00</span></div>
             </div>
 
             <div class="cc-review-board-row">
@@ -711,13 +759,16 @@
 
             <div class="cc-player-bar" id="cc-bottom-player-bar">
                 <div class="cc-player-left">
-                    <div class="cc-player-avatar white"><i class="fas fa-chess-king"></i></div>
-                    <div>
-                        <span class="cc-player-name" id="cc-white-name">Blancs</span>
-                        <span class="cc-player-elo" id="cc-white-elo"></span>
+                    <div class="cc-player-avatar white" id="cc-bottom-avatar"><i class="fas fa-chess-king"></i></div>
+                    <div class="cc-player-meta">
+                        <div class="cc-player-name-row">
+                            <span class="cc-player-name" id="cc-white-name">Blancs</span>
+                            <span class="cc-player-elo" id="cc-white-elo"></span>
+                        </div>
+                        <div class="cc-player-captured" id="cc-bottom-captured" aria-label="Pièces capturées"></div>
                     </div>
                 </div>
-                <div class="cc-player-clock active"><i class="far fa-clock"></i><span>10:00</span></div>
+                <div class="cc-player-clock active" id="cc-bottom-clock"><i class="far fa-clock"></i><span>10:00</span></div>
             </div>
 
             <!-- Barre de lecture mobile (miroir des contrôles desktop) -->
@@ -734,12 +785,18 @@
         <aside class="cc-bilan-panel">
             <div class="cc-bilan-header">
                 <h1 class="cc-bilan-title">
-                    <span class="cc-bilan-star"><i class="fas fa-star"></i></span>
-                    <span>Bilan</span>
+                    <span class="cc-bilan-star"><i class="fas fa-magnifying-glass-chart"></i></span>
+                    <span>Analyse</span>
                 </h1>
                 <div class="cc-bilan-header-actions">
-                    <button type="button" id="cc-open-import-btn" class="cc-import-pill" title="Importer un PGN ou des parties Lichess/Chess.com">
-                        <i class="fas fa-file-import"></i> Importer
+                    <button type="button" id="cc-btn-new-board" class="cc-import-pill cc-pill-icon" title="Nouveau plateau d'analyse" aria-label="Nouveau plateau d'analyse">
+                        <i class="fas fa-plus"></i>
+                    </button>
+                    <button type="button" id="cc-open-import-btn" class="cc-import-pill" title="Importer un PGN, un FEN ou une partie en ligne">
+                        <i class="fas fa-file-import"></i> <span>Importer</span>
+                    </button>
+                    <button type="button" id="cc-open-export-btn" class="cc-import-pill" title="Exporter en PGN, FEN, résumé ou JSON">
+                        <i class="fas fa-file-export"></i> <span>Exporter</span>
                     </button>
                 </div>
             </div>
@@ -797,12 +854,10 @@
                 <canvas id="eval-chart" aria-label="Courbe d'évaluation"></canvas>
             </div>
 
-            <!-- Panneau barre d'évaluation 5 couleurs -->
-            <div id="review-eval5-panel" class="eval5-panel eval5-panel-compact" aria-label="Décomposition d'évaluation 5 couleurs"></div>
-
-            <!-- Onglets Bilan / Coups -->
-            <div class="cc-bilan-tabs" role="tablist">
+            <!-- Onglets Bilan / Analyse / Coups -->
+            <div class="cc-bilan-tabs cc-bilan-tabs-3" role="tablist">
                 <button type="button" class="cc-bilan-tab active" id="cc-tab-btn-summary" role="tab" aria-selected="true">Bilan</button>
+                <button type="button" class="cc-bilan-tab" id="cc-tab-btn-analysis" role="tab" aria-selected="false">Analyse</button>
                 <button type="button" class="cc-bilan-tab" id="cc-tab-btn-moves" role="tab" aria-selected="false">Coups</button>
             </div>
 
@@ -842,6 +897,12 @@
                     <div id="accuracy-graph-container" style="display:none;height:110px;"><canvas id="accuracy-chart"></canvas></div>
                 </div>
 
+                <!-- Vue Analyse (Barre 5 couleurs divergente + Stockfish Multi-PV en direct) -->
+                <div class="cc-bilan-view hidden" id="cc-tab-analysis">
+                    <div id="review-eval5-panel" class="eval5-panel" aria-label="Décomposition d'évaluation 5 couleurs"></div>
+                    <div id="review-live-analysis-panel" class="la-panel" aria-label="Analyse Stockfish multi-lignes"></div>
+                </div>
+
                 <!-- Vue Liste des coups (style chess.com Pas à pas) -->
                 <div class="cc-bilan-view hidden" id="cc-tab-moves" style="display:flex;flex-direction:column;height:100%;gap:8px;">
                     <div class="review-filters" style="display:flex;gap:12px;font-size:0.78rem;color:var(--cc-text-dim);padding:4px 2px;">
@@ -862,27 +923,34 @@
                 <div id="analysis-progress-text" style="font-size:0.72rem;color:var(--cc-text-muted);display:none;"></div>
                 <button type="button" id="cc-start-bilan-btn" class="btn primary-btn cc-bilan-cta">Démarrer le bilan</button>
                 <div class="cc-bilan-nav review-controls">
-                    <button id="btn-first" title="Début" aria-label="Début de la partie"><i class="fas fa-step-backward" aria-hidden="true"></i></button>
-                    <button id="btn-prev" title="Coup précédent" aria-label="Coup précédent"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
-                    <button id="cc-btn-autoplay" title="Lecture automatique" aria-label="Lecture automatique"><i class="fas fa-play" aria-hidden="true"></i></button>
-                    <button id="btn-next" title="Coup suivant" aria-label="Coup suivant"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
-                    <button id="btn-last" title="Fin" aria-label="Fin de la partie"><i class="fas fa-step-forward" aria-hidden="true"></i></button>
+                    <button id="btn-first" title="Début (Début)" aria-label="Début de la partie"><i class="fas fa-step-backward" aria-hidden="true"></i></button>
+                    <button id="btn-prev" title="Coup précédent (←)" aria-label="Coup précédent"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+                    <button id="cc-btn-autoplay" title="Lecture automatique (Espace)" aria-label="Lecture automatique"><i class="fas fa-play" aria-hidden="true"></i></button>
+                    <button id="btn-next" title="Coup suivant (→)" aria-label="Coup suivant"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+                    <button id="btn-last" title="Fin (Fin)" aria-label="Fin de la partie"><i class="fas fa-step-forward" aria-hidden="true"></i></button>
+                </div>
+                <div class="cc-board-tools" role="group" aria-label="Outils du plateau d'analyse">
+                    <button type="button" id="cc-btn-flip" class="cc-tool-btn" title="Retourner l'échiquier (F)"><i class="fas fa-retweet" aria-hidden="true"></i> <span>Retourner</span></button>
+                    <button type="button" id="cc-btn-undo" class="cc-tool-btn" title="Annuler le dernier coup (Ctrl+Z)"><i class="fas fa-undo" aria-hidden="true"></i> <span>Annuler</span></button>
+                    <button type="button" id="cc-btn-run-review" class="cc-tool-btn" title="Lancer le bilan complet de la partie"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> <span>Bilan</span></button>
                 </div>
             </div>
         </aside>
     </div>
 
-    <!-- Modale d'import PGN / Lichess / Chess.com (ne masque plus le plateau !) -->
-    <div class="cc-modal-backdrop hidden" id="cc-import-modal" role="dialog" aria-modal="true" aria-label="Importer une partie">
+    <!-- Modale d'import PGN / FEN / Lichess / Chess.com -->
+    <div class="cc-modal-backdrop hidden" id="cc-import-modal" role="dialog" aria-modal="true" aria-label="Importer une partie ou position">
         <div class="cc-modal-card">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                <h3 style="margin:0;">Importer PGN / Parties en ligne</h3>
+                <h3 style="margin:0;">Importer PGN / FEN / Parties en ligne</h3>
                 <button type="button" id="cc-close-import-btn" class="cc-icon-btn" title="Fermer" aria-label="Fermer la fenêtre d'import"><i class="fas fa-times" aria-hidden="true"></i></button>
             </div>
             <div class="pgn-input-section" style="padding:0;border:none;background:transparent;box-shadow:none;margin:0;">
-                <textarea id="pgn-input-area" rows="5" placeholder="Collez le PGN de la partie ici..." aria-label="Texte PGN de la partie"></textarea>
-                <div style="display:flex;gap:10px;width:100%;margin-top:8px;">
-                    <button id="load-pgn-button" class="btn primary-btn" style="flex:1;padding:10px;">Charger PGN</button>
+                <textarea id="pgn-input-area" rows="5" placeholder="Collez un PGN ou un FEN ici..." aria-label="Texte PGN ou FEN"></textarea>
+                <div style="display:flex;gap:8px;width:100%;margin-top:8px;flex-wrap:wrap;">
+                    <button id="load-pgn-button" class="btn primary-btn" style="flex:1;min-width:130px;padding:10px;">Charger PGN / FEN</button>
+                    <button type="button" id="cc-load-last-game-btn" class="btn secondary-btn" style="padding:10px;" title="Charger la dernière partie jouée">Dernière partie</button>
+                    <button type="button" id="cc-reset-start-btn" class="btn secondary-btn" style="padding:10px;" title="Réinitialiser à la position initiale">Position initiale</button>
                 </div>
                 <div class="pgn-input-group" style="margin-top:12px;">
                     <label for="lichess-username" style="font-size:0.8rem;color:var(--cc-text-dim);">Lichess :</label>
@@ -913,6 +981,51 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Modale d'export PGN / FEN / Résumé / JSON -->
+    <div class="cc-modal-backdrop hidden" id="cc-export-modal" role="dialog" aria-modal="true" aria-label="Exporter la partie">
+        <div class="cc-modal-card cc-export-card">
+            <div class="cc-export-header">
+                <h3 style="margin:0;">Exporter la partie</h3>
+                <button type="button" id="cc-close-export-btn" class="cc-icon-btn" title="Fermer" aria-label="Fermer la fenêtre d'export"><i class="fas fa-times" aria-hidden="true"></i></button>
+            </div>
+
+            <div class="cc-export-section">
+                <label class="cc-export-checkbox" for="cc-export-include-evals">
+                    <input type="checkbox" id="cc-export-include-evals">
+                    <span>Inclure les évaluations Stockfish (<code>[%eval]</code>)</span>
+                </label>
+                <label for="cc-export-pgn" class="cc-export-label">PGN</label>
+                <textarea id="cc-export-pgn" rows="5" readonly aria-label="PGN exporté"></textarea>
+                <div class="cc-export-actions">
+                    <button type="button" id="cc-copy-pgn-btn" class="btn primary-btn"><i class="fas fa-copy" aria-hidden="true"></i> Copier PGN</button>
+                    <button type="button" id="cc-download-pgn-btn" class="btn secondary-btn"><i class="fas fa-download" aria-hidden="true"></i> Télécharger .pgn</button>
+                </div>
+            </div>
+
+            <div class="cc-export-section">
+                <label for="cc-export-fen" class="cc-export-label">Position FEN actuelle</label>
+                <div class="cc-export-fen-row">
+                    <input type="text" id="cc-export-fen" readonly aria-label="FEN courant">
+                    <button type="button" id="cc-copy-fen-btn" class="btn secondary-btn"><i class="fas fa-copy" aria-hidden="true"></i> Copier FEN</button>
+                </div>
+            </div>
+
+            <div class="cc-export-actions cc-export-bottom-actions">
+                <button type="button" id="cc-copy-summary-btn" class="btn secondary-btn"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Copier le résumé</button>
+                <button type="button" id="cc-download-json-btn" class="btn secondary-btn"><i class="fas fa-file-code" aria-hidden="true"></i> Télécharger JSON</button>
+            </div>
+            <div id="cc-export-feedback" class="cc-export-feedback" aria-live="polite"></div>
+        </div>
+    </div>
+
+    <!-- Modale visuelle de promotion -->
+    <div class="cc-modal-backdrop hidden" id="cc-review-promotion-modal" role="dialog" aria-modal="true" aria-label="Promotion du pion">
+        <div class="cc-modal-card cc-promo-card">
+            <h3 style="margin:0 0 12px;text-align:center;">Choisir la promotion</h3>
+            <div class="cc-promo-grid" id="cc-review-promo-grid"></div>
         </div>
     </div>
 
@@ -966,37 +1079,61 @@
             }
 
             const modal = document.getElementById('cc-import-modal');
+            const exportModal = document.getElementById('cc-export-modal');
+            const promoModal = document.getElementById('cc-review-promotion-modal');
             const openBtn = document.getElementById('cc-open-import-btn');
             const closeBtn = document.getElementById('cc-close-import-btn');
             const loadPgnBtn = document.getElementById('load-pgn-button');
             const tabSummaryBtn = document.getElementById('cc-tab-btn-summary');
+            const tabAnalysisBtn = document.getElementById('cc-tab-btn-analysis');
             const tabMovesBtn = document.getElementById('cc-tab-btn-moves');
             const viewSummary = document.getElementById('cc-tab-summary');
+            const viewAnalysis = document.getElementById('cc-tab-analysis');
             const viewMoves = document.getElementById('cc-tab-moves');
             const startBilanBtn = document.getElementById('cc-start-bilan-btn');
 
             const switchTab = (tab) => {
-                const isSummary = tab === 'summary';
+                const active = (tab === 'analysis' || tab === 'moves') ? tab : 'summary';
+                const isSummary = active === 'summary';
+                const isAnalysis = active === 'analysis';
+                const isMoves = active === 'moves';
                 tabSummaryBtn?.classList.toggle('active', isSummary);
-                tabMovesBtn?.classList.toggle('active', !isSummary);
+                tabSummaryBtn?.setAttribute('aria-selected', String(isSummary));
+                tabAnalysisBtn?.classList.toggle('active', isAnalysis);
+                tabAnalysisBtn?.setAttribute('aria-selected', String(isAnalysis));
+                tabMovesBtn?.classList.toggle('active', isMoves);
+                tabMovesBtn?.setAttribute('aria-selected', String(isMoves));
                 viewSummary?.classList.toggle('hidden', !isSummary);
-                viewMoves?.classList.toggle('hidden', isSummary);
-                if (startBilanBtn) startBilanBtn.textContent = isSummary ? 'Démarrer le bilan' : 'Suivant →';
+                viewAnalysis?.classList.toggle('hidden', !isAnalysis);
+                viewMoves?.classList.toggle('hidden', !isMoves);
+                if (startBilanBtn) startBilanBtn.textContent = isSummary ? 'Démarrer le bilan' : (isAnalysis ? 'Lancer le bilan' : 'Suivant →');
             };
+            window.__switchReviewTab = switchTab;
 
             openBtn?.addEventListener('click', () => modal?.classList.remove('hidden'));
             closeBtn?.addEventListener('click', () => modal?.classList.add('hidden'));
             modal?.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
             document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
-                    modal.classList.add('hidden');
+                if (e.key === 'Escape') {
+                    if (promoModal && !promoModal.classList.contains('hidden')) {
+                        window.__cancelReviewPromotion?.();
+                    } else if (exportModal && !exportModal.classList.contains('hidden')) {
+                        exportModal.classList.add('hidden');
+                    } else if (modal && !modal.classList.contains('hidden')) {
+                        modal.classList.add('hidden');
+                    }
                 }
             });
             loadPgnBtn?.addEventListener('click', () => modal?.classList.add('hidden'));
             tabSummaryBtn?.addEventListener('click', () => switchTab('summary'));
+            tabAnalysisBtn?.addEventListener('click', () => switchTab('analysis'));
             tabMovesBtn?.addEventListener('click', () => switchTab('moves'));
             startBilanBtn?.addEventListener('click', () => {
-                if (!viewSummary?.classList.contains('hidden')) {
+                if (!viewAnalysis?.classList.contains('hidden') || !viewSummary?.classList.contains('hidden')) {
+                    if (typeof window.__runFullGameReview === 'function' && window.__hasUnanalyzedMoves?.()) {
+                        window.__runFullGameReview();
+                        return;
+                    }
                     switchTab('moves');
                 }
                 document.getElementById('btn-next')?.click();

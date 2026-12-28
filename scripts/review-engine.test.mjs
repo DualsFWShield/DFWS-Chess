@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from '../chess.js';
 import {
+    STANDARD_START_FEN,
+    isLikelyFen,
+    formatPgnEvalComment,
+    buildExportPgn,
+    buildReviewSummaryText,
+    computeCapturedAndMaterial,
     parseUciInfoLine,
     getTerminalPositionEval,
     parseWhiteEval,
@@ -106,6 +112,8 @@ test('opening book detection marks contiguous prefix only', () => {
     assert.equal(countOpeningBookPlies(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'h4']), 6);
     assert.equal(countOpeningBookPlies(['e4', 'd5', 'Nc3', 'Nf6', 'Bb5+', 'Nc6']), 4);
     assert.equal(countOpeningBookPlies(['e4', 'd5', 'exd5', 'Qxd5', 'Nc3', 'Qa5', 'b4']), 6);
+    assert.ok(countOpeningBookPlies(['e4', 'Nc6', 'd4', 'd5']) >= 4);
+    assert.equal(countOpeningBookPlies(['e4', 'b6']), 2);
 });
 
 test('classification handles Best, Great (MultiPV2), Brilliant (real sac only), Crushing cap, and Losing blunder', () => {
@@ -289,4 +297,79 @@ test('calculateGameAccuracy prevents garbage-time moves at -15 from inflating a 
     }
     const blackAcc = calculateGameAccuracy(entries, 'b');
     assert.ok(blackAcc < 72, `Garbage-time moves should not rescue Black accuracy to 85%+, got ${blackAcc}`);
+});
+
+test('isLikelyFen distinguishes valid FEN strings from PGN and garbage', () => {
+    assert.equal(isLikelyFen(STANDARD_START_FEN), true);
+    assert.equal(isLikelyFen('4k3/4P3/8/8/8/8/8/4K3 w - - 0 1'), true);
+    assert.equal(isLikelyFen('4k3/4P3/8/8/8/8/8/4K3 b - -'), true);
+    assert.equal(isLikelyFen('1. e4 e5 2. Nf3 Nc6'), false);
+    assert.equal(isLikelyFen('8/8/8/8/8/8/8/8 w - - 0 1'.replace('8', '9')), false);
+    assert.equal(isLikelyFen(''), false);
+});
+
+test('buildExportPgn exports standard games, custom FENs, and [%eval] annotations', () => {
+    const stdPgn = buildExportPgn({
+        history: [
+            { color: 'w', san: 'e4' },
+            { color: 'b', san: 'e5' },
+            { color: 'w', san: 'Nf3' }
+        ],
+        headers: { White: 'Alice', Black: 'Bob' },
+        analysisData: [
+            { eval_before: 0.3 },
+            { eval_before: 0.42 },
+            { eval_before: 0.38 },
+            { eval_before: 0.55 }
+        ],
+        includeEvals: true
+    });
+    assert.ok(stdPgn.includes('[White "Alice"]'));
+    assert.ok(stdPgn.includes('[Black "Bob"]'));
+    assert.ok(!stdPgn.includes('[SetUp "1"]'));
+    assert.ok(stdPgn.includes('1. e4 { [%eval +0.42] } 1... e5 { [%eval +0.38] } 2. Nf3 { [%eval +0.55] }'));
+
+    const customFen = '4k3/4P3/8/8/8/8/8/4K3 w - - 0 1';
+    const fenPgn = buildExportPgn({
+        history: [{ color: 'w', san: 'e8=Q+' }],
+        initialFen: customFen,
+        analysisData: [{ eval_before: 'M3' }, { eval_before: 'M2' }],
+        includeEvals: true
+    });
+    assert.ok(fenPgn.includes('[SetUp "1"]'));
+    assert.ok(fenPgn.includes(`[FEN "${customFen}"]`));
+    assert.ok(fenPgn.includes('1. e8=Q+ { [%eval #2] }'));
+
+    assert.equal(formatPgnEvalComment(0), '[%eval 0.00]');
+    assert.equal(formatPgnEvalComment(-1.3), '[%eval -1.30]');
+    assert.equal(formatPgnEvalComment('M-2'), '[%eval #-2]');
+});
+
+test('buildReviewSummaryText and computeCapturedAndMaterial return clean structured output', () => {
+    const summary = buildReviewSummaryText({
+        headers: { White: 'Alice', Black: 'Bob' },
+        accuracyWhite: 82.4,
+        accuracyBlack: 51.2,
+        eloWhite: 1920,
+        eloBlack: 850,
+        opening: { white: 'Défense scandinave' },
+        countsWhite: { Meilleur: 10 },
+        countsBlack: { Gaffe: 4 },
+        pgn: '1. e4 d5 2. exd5 *'
+    });
+    assert.ok(summary.includes('Alice vs Bob'));
+    assert.ok(summary.includes('82.4%'));
+    assert.ok(summary.includes('Défense scandinave'));
+    assert.ok(summary.includes('Meilleur : 10 / 0'));
+    assert.ok(summary.includes('Gaffe : 0 / 4'));
+
+    const startMat = computeCapturedAndMaterial(Chess, STANDARD_START_FEN);
+    assert.equal(startMat.materialDiff, 0);
+    assert.deepEqual(startMat.capturedByWhite, []);
+    assert.deepEqual(startMat.capturedByBlack, []);
+
+    const upQueen = computeCapturedAndMaterial(Chess, '4k3/8/8/8/8/8/8/3QK3 w - - 0 1');
+    assert.equal(upQueen.materialDiff, 9);
+    assert.equal(upQueen.capturedByWhite[0], 'q');
+    assert.equal(upQueen.capturedByWhite.length, 15);
 });
