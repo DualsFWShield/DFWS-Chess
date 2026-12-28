@@ -385,12 +385,33 @@ export function eloToDifficultyLevel(elo) {
 }
 
 export function getEngineConfigForBot(bot, fallbackLevel = 4) {
-    if (!bot || bot.id === 'stockfish' || !Number.isFinite(Number(bot.rating))) {
+    if (!bot || bot.id === 'stockfish' || (!bot.specialMode && !Number.isFinite(Number(bot.rating)))) {
         const profile = getDifficultyProfile(fallbackLevel);
         return {
             ...profile,
+            movetime: profile.depth >= 12 ? 1100 : 800,
             effectiveElo: profile.elo,
             blunderMultiplier: 1.0
+        };
+    }
+
+    if (bot.specialMode) {
+        const fastSpecial = ['selfmate', 'blunder', 'pacifist'].includes(bot.specialMode);
+        const elo = Math.max(100, Math.min(3400, Math.round(Number(bot.rating) || 1800)));
+        return {
+            ...getDifficultyProfile(eloToDifficultyLevel(elo)),
+            skillLevel: 20,
+            uciLimitStrength: false,
+            uciElo: 3190,
+            depth: fastSpecial ? 7 : 10,
+            multiPV: 10,
+            movetime: 900,
+            randomMoveChance: 0,
+            blunderChance: 0,
+            maxCpLoss: 0,
+            temperature: 0,
+            effectiveElo: elo,
+            specialMode: bot.specialMode
         };
     }
 
@@ -440,6 +461,7 @@ export function getEngineConfigForBot(bot, fallbackLevel = 4) {
         uciElo,
         depth,
         multiPV,
+        movetime: elo >= 2400 ? 1100 : 800,
         randomMoveChance,
         blunderChance,
         maxCpLoss,
@@ -1122,6 +1144,465 @@ function getMoveFromUci(legalMoves, uci) {
         null;
 }
 
+function isGenuineSacrificeCandidate(board, moveObj, ChessClass = null, fen = '') {
+    if (!board || !moveObj) return false;
+    const movedType = (moveObj.piece || '').toLowerCase();
+    const capturedType = (moveObj.captured || '').toLowerCase();
+    const moverColor = moveObj.color || 'w';
+    const oppColor = moverColor === 'w' ? 'b' : 'w';
+    const movedVal = PIECE_VALUES[movedType] || 0;
+    const capturedVal = PIECE_VALUES[capturedType] || 0;
+    const boardAfter = applyMoveToBoard(board, moveObj);
+    const toRC = algToRC(moveObj.to);
+
+    if (toRC && movedType !== 'p' && movedType !== 'k' && (movedVal - capturedVal) >= 2) {
+        const oppAttackers = getSquareAttackers(boardAfter, toRC.r, toRC.c, oppColor);
+        if (oppAttackers.length > 0) {
+            const cheapestAtt = Math.min(...oppAttackers.map(a => PIECE_VALUES[a.type] || 0));
+            const defenders = getSquareAttackers(boardAfter, toRC.r, toRC.c, moverColor);
+            if (cheapestAtt < movedVal || defenders.length === 0 || oppAttackers.length > defenders.length) {
+                return true;
+            }
+            if (ChessClass && fen) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (sim.move({ from: moveObj.from, to: moveObj.to, promotion: moveObj.promotion || undefined }, { sloppy: true })) {
+                        const oppCaps = sim.moves({ verbose: true }).filter(m => m.to === moveObj.to && m.captured);
+                        if (oppCaps.length > 0) {
+                            const cap = oppCaps[0];
+                            if (sim.move({ from: cap.from, to: cap.to, promotion: cap.promotion || undefined }, { sloppy: true })) {
+                                if (!sim.moves({ verbose: true }).some(m => m.to === moveObj.to)) return true;
+                            }
+                        }
+                    }
+                } catch { /* ignore */ }
+            }
+        }
+    }
+
+    // Indirect sacrifice: leaves an allied non-pawn piece (>=3) hanging for >=2 net loss
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const p = boardAfter[r][c];
+            if (!p || p.color !== moverColor || p.type === 'p' || p.type === 'k') continue;
+            if (toRC && r === toRC.r && c === toRC.c) continue;
+            const victimVal = PIECE_VALUES[p.type] || 0;
+            if (victimVal < 3 || (victimVal - capturedVal) < 2) continue;
+            const oppAtt = getSquareAttackers(boardAfter, r, c, oppColor);
+            if (oppAtt.length === 0) continue;
+            const cheapestAtt = Math.min(...oppAtt.map(a => PIECE_VALUES[a.type] || 0));
+            const defenders = getSquareAttackers(boardAfter, r, c, moverColor);
+            if (cheapestAtt < victimVal || defenders.length === 0) return true;
+        }
+    }
+    return false;
+}
+
+function computeMaterialHangLoss(board, moveObj) {
+    if (!board || !moveObj) return 0;
+    const movedType = (moveObj.piece || '').toLowerCase();
+    const capturedType = (moveObj.captured || '').toLowerCase();
+    const moverColor = moveObj.color || 'w';
+    const oppColor = moverColor === 'w' ? 'b' : 'w';
+    const movedVal = PIECE_VALUES[movedType] || 0;
+    const capturedVal = PIECE_VALUES[capturedType] || 0;
+    const boardAfter = applyMoveToBoard(board, moveObj);
+
+    let maxNetLoss = 0;
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const p = boardAfter[r][c];
+            if (!p || p.color !== moverColor || p.type === 'k') continue;
+            const val = PIECE_VALUES[p.type] || 0;
+            if (val <= 0) continue;
+            const oppAtt = getSquareAttackers(boardAfter, r, c, oppColor);
+            if (oppAtt.length === 0) continue;
+            const cheapestAtt = Math.min(...oppAtt.map(a => PIECE_VALUES[a.type] || 0));
+            const defs = getSquareAttackers(boardAfter, r, c, moverColor);
+            if (cheapestAtt < val) {
+                maxNetLoss = Math.max(maxNetLoss, val - cheapestAtt - capturedVal);
+                if (defs.length === 0) {
+                    maxNetLoss = Math.max(maxNetLoss, val - capturedVal);
+                }
+            } else if (defs.length === 0) {
+                maxNetLoss = Math.max(maxNetLoss, val - capturedVal);
+            }
+        }
+    }
+    // Bonus if the moved piece itself hangs directly
+    const toRC = algToRC(moveObj.to);
+    if (toRC && movedType !== 'k' && movedVal >= 3) {
+        const oppAtt = getSquareAttackers(boardAfter, toRC.r, toRC.c, oppColor);
+        const defs = getSquareAttackers(boardAfter, toRC.r, toRC.c, moverColor);
+        if (oppAtt.length > 0) {
+            const cheapestAtt = Math.min(...oppAtt.map(a => PIECE_VALUES[a.type] || 0));
+            if (cheapestAtt < movedVal || defs.length === 0) {
+                maxNetLoss = Math.max(maxNetLoss, movedVal - capturedVal);
+            }
+        }
+    }
+    return Math.max(0, maxNetLoss);
+}
+
+function chooseSpecialBotMove({
+    specialMode,
+    sorted = [],
+    fallbackMove = null,
+    legalMoves = [],
+    fen = '',
+    ply = 0,
+    rng = Math.random,
+    ChessClass = null,
+    fenHistory = []
+}) {
+    const board = fen ? parseFenBoard(fen) : null;
+    const cpByUci = new Map();
+    const candByUci = new Map();
+    for (const c of sorted) {
+        cpByUci.set(c.uci, c.cp);
+        candByUci.set(c.uci, c);
+    }
+    const best = sorted[0] || null;
+    const pickBestFallback = () => {
+        if (best) return best.uci;
+        if (fallbackMove) return fallbackMove.toLowerCase();
+        return legalMoves[0] ? moveToUci(legalMoves[0]) : null;
+    };
+
+    if (specialMode === 'tricky') {
+        if (best?.mate === 1) return { uci: best.uci, source: 'special:tricky' };
+        const pool = sorted.filter(c => !best || (best.cp - c.cp) <= 180);
+        const activePool = pool.length > 0 ? pool : sorted;
+        let bestPick = null;
+        let bestScore = -Infinity;
+        for (const c of activePool) {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m) continue;
+            const san = String(m.san || '');
+            let score = best ? -(best.cp - c.cp) * 0.55 : 0;
+            if (san.includes('#')) score += 500;
+            else if (san.includes('+')) score += 65;
+            if (board) {
+                const after = applyMoveToBoard(board, m);
+                const tact = detectForkPinSkewer(after, m);
+                if (tact.fork) score += 115;
+                if (tact.skewer) score += 90;
+                if (tact.pin) score += 75;
+                const moverColor = m.color || 'w';
+                const oppColor = moverColor === 'w' ? 'b' : 'w';
+                const oppKing = findKingRC(after, oppColor);
+                const toRC = algToRC(m.to);
+                if (oppKing && toRC) {
+                    const dist = Math.max(Math.abs(toRC.r - oppKing.r), Math.abs(toRC.c - oppKing.c));
+                    if (dist <= 2) score += 45;
+                    if (san.includes('+') && getSquareAttackers(after, oppKing.r, oppKing.c, moverColor).length >= 2) {
+                        score += 30;
+                    }
+                }
+                if (toRC && after[toRC.r][toRC.c]) {
+                    const att = getPieceAttacksFrom(after, toRC.r, toRC.c, after[toRC.r][toRC.c]);
+                    if (att.some(a => a.piece && a.piece.color === oppColor && (PIECE_VALUES[a.piece.type] || 0) >= 3 &&
+                        getSquareAttackers(after, a.r, a.c, oppColor).length === 0)) {
+                        score += 55;
+                    }
+                }
+                const fromRC = algToRC(m.from);
+                if (fromRC && toRC) {
+                    const adv = moverColor === 'w' ? (fromRC.r - toRC.r) : (toRC.r - fromRC.r);
+                    if (adv > 0 && !m.captured) score += 35;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestPick = c.uci;
+            }
+        }
+        return { uci: bestPick || pickBestFallback(), source: 'special:tricky' };
+    }
+
+    if (specialMode === 'brilliant') {
+        if (best?.mate === 1) return { uci: best.uci, source: 'special:brilliant' };
+        const primarySacs = [];
+        const secondarySacs = [];
+        for (const c of sorted) {
+            if (c.mate !== null && c.mate < 0) continue;
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m || !board) continue;
+            const drop = best ? (best.cp - c.cp) : 0;
+            const isSac = isGenuineSacrificeCandidate(board, m, ChessClass, fen);
+            if (!isSac) continue;
+            if (drop <= 160 && (c.cp >= -260 || (best && best.cp >= 300 && c.cp >= 150))) {
+                primarySacs.push(c);
+            } else if (drop <= 280) {
+                secondarySacs.push(c);
+            }
+        }
+        if (primarySacs.length > 0) {
+            primarySacs.sort((a, b) => b.cp - a.cp);
+            return { uci: primarySacs[0].uci, source: 'special:brilliant' };
+        }
+        if (secondarySacs.length > 0) {
+            secondarySacs.sort((a, b) => b.cp - a.cp);
+            return { uci: secondarySacs[0].uci, source: 'special:brilliant' };
+        }
+        const sharpPool = sorted.filter(c => !best || (best.cp - c.cp) <= 80);
+        let pick = best?.uci || null;
+        let topSharp = -Infinity;
+        for (const c of sharpPool) {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m) continue;
+            let sc = c.cp;
+            const san = String(m.san || '');
+            if (san.includes('+')) sc += 45;
+            if (m.captured) sc += 25;
+            if (board) {
+                const after = applyMoveToBoard(board, m);
+                const oppColor = (m.color || 'w') === 'w' ? 'b' : 'w';
+                const oppKing = findKingRC(after, oppColor);
+                const toRC = algToRC(m.to);
+                if (oppKing && toRC && Math.max(Math.abs(toRC.r - oppKing.r), Math.abs(toRC.c - oppKing.c)) <= 2) {
+                    sc += 40;
+                }
+            }
+            if (sc > topSharp) {
+                topSharp = sc;
+                pick = c.uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:brilliant' };
+    }
+
+    if (specialMode === 'draw') {
+        const seenKeys = new Set((fenHistory || []).map(simplifyFenKey).filter(Boolean));
+        if (ChessClass && fen) {
+            for (const m of legalMoves) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (sim.move({ from: m.from, to: m.to, promotion: m.promotion || undefined }, { sloppy: true })) {
+                        if (typeof sim.in_draw === 'function' && sim.in_draw()) {
+                            return { uci: moveToUci(m), source: 'special:draw' };
+                        }
+                    }
+                } catch { /* ignore */ }
+            }
+        }
+        const nonMates = sorted.filter(c => {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            return c.mate !== 1 && (!m || !String(m.san || '').includes('#'));
+        });
+        const pool = nonMates.length > 0 ? nonMates : sorted;
+        let pick = null;
+        let bestDrawScore = -Infinity;
+        for (const c of pool) {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m) continue;
+            let score = -Math.abs(c.cp);
+            if (c.mate !== null) {
+                score -= 2000;
+            }
+            if (ChessClass && fen && seenKeys.size > 0) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (sim.move({ from: m.from, to: m.to, promotion: m.promotion || undefined }, { sloppy: true })) {
+                        if (seenKeys.has(simplifyFenKey(sim.fen()))) score += 250;
+                    }
+                } catch { /* ignore */ }
+            }
+            if (m.piece === 'q' && m.captured === 'q') score += 45;
+            else if (m.captured && (PIECE_VALUES[m.piece] || 0) === (PIECE_VALUES[m.captured] || 0)) score += 25;
+            if (c.cp < -50 && String(m.san || '').includes('+')) score += 20;
+            if (score > bestDrawScore) {
+                bestDrawScore = score;
+                pick = c.uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:draw' };
+    }
+
+    if (specialMode === 'selfmate') {
+        const nonMates = legalMoves.filter(m => !String(m.san || '').includes('#'));
+        const safePool = nonMates.length > 0 ? nonMates : legalMoves;
+        if (ChessClass && fen) {
+            for (const m of safePool) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (!sim.move({ from: m.from, to: m.to, promotion: m.promotion || undefined }, { sloppy: true })) continue;
+                    const oppMoves = sim.moves({ verbose: true });
+                    if (oppMoves.some(om => String(om.san || '').includes('#'))) {
+                        return { uci: moveToUci(m), source: 'special:selfmate' };
+                    }
+                } catch { /* ignore */ }
+            }
+        }
+        // Check for fastest forced loss from Stockfish MultiPV
+        const selfMates = sorted
+            .filter(c => {
+                const m = getMoveFromUci(legalMoves, c.uci);
+                return c.mate !== null && c.mate < 0 && (!m || !String(m.san || '').includes('#'));
+            })
+            .sort((a, b) => Math.abs(a.mate) - Math.abs(b.mate));
+        if (selfMates.length > 0) {
+            return { uci: selfMates[0].uci, source: 'special:selfmate' };
+        }
+        let pick = null;
+        let worstScore = -Infinity;
+        for (const m of safePool) {
+            const uci = moveToUci(m);
+            const c = candByUci.get(uci);
+            let isStalemate = false;
+            if (ChessClass && fen) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (sim.move({ from: m.from, to: m.to, promotion: m.promotion || undefined }, { sloppy: true })) {
+                        isStalemate = typeof sim.in_stalemate === 'function' && sim.in_stalemate();
+                    }
+                } catch { /* ignore */ }
+            }
+            const hangLoss = board ? computeMaterialHangLoss(board, m) : 0;
+            const engineLoss = c ? -c.cp : 0;
+            const score = engineLoss + hangLoss * 120 - (isStalemate ? 5000 : 0);
+            if (score > worstScore) {
+                worstScore = score;
+                pick = uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:selfmate' };
+    }
+
+    if (specialMode === 'blunder') {
+        const nonMates = legalMoves.filter(m => !String(m.san || '').includes('#'));
+        const safePool = nonMates.length > 0 ? nonMates : legalMoves;
+        let pick = null;
+        let maxBlunderScore = -Infinity;
+        for (const m of safePool) {
+            const uci = moveToUci(m);
+            const c = candByUci.get(uci);
+            let isStalemate = false;
+            if (ChessClass && fen) {
+                try {
+                    const sim = new ChessClass(fen);
+                    if (sim.move({ from: m.from, to: m.to, promotion: m.promotion || undefined }, { sloppy: true })) {
+                        isStalemate = typeof sim.in_stalemate === 'function' && sim.in_stalemate();
+                    }
+                } catch { /* ignore */ }
+            }
+            const hangLoss = board ? computeMaterialHangLoss(board, m) : 0;
+            const cpDrop = (best && c) ? (best.cp - c.cp) : 0;
+            const score = hangLoss * 140 + cpDrop - (isStalemate ? 5000 : 0);
+            if (score > maxBlunderScore) {
+                maxBlunderScore = score;
+                pick = uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:blunder' };
+    }
+
+    if (specialMode === 'check') {
+        const mateMove = legalMoves.find(m => String(m.san || '').includes('#'));
+        if (mateMove) return { uci: moveToUci(mateMove), source: 'special:check' };
+        const checks = legalMoves.filter(m => String(m.san || '').includes('+'));
+        if (checks.length > 0) {
+            let bestCheck = null;
+            let bestScore = -Infinity;
+            for (const m of checks) {
+                const uci = moveToUci(m);
+                const cp = cpByUci.has(uci) ? cpByUci.get(uci) : (board ? -computeMaterialHangLoss(board, m) * 100 : -500);
+                if (cp > bestScore) {
+                    bestScore = cp;
+                    bestCheck = uci;
+                }
+            }
+            return { uci: bestCheck, source: 'special:check' };
+        }
+        // No check available: pick candidate moving closest to opponent king
+        let pick = best?.uci || null;
+        let bestProx = -Infinity;
+        for (const c of sorted) {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m || !board) continue;
+            const oppColor = (m.color || 'w') === 'w' ? 'b' : 'w';
+            const oppKing = findKingRC(board, oppColor);
+            const toRC = algToRC(m.to);
+            if (!oppKing || !toRC) continue;
+            const dist = Math.max(Math.abs(toRC.r - oppKing.r), Math.abs(toRC.c - oppKing.c));
+            const score = c.cp - dist * 25;
+            if (score > bestProx) {
+                bestProx = score;
+                pick = c.uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:check' };
+    }
+
+    if (specialMode === 'gambit') {
+        if (best?.mate === 1) return { uci: best.uci, source: 'special:gambit' };
+        const pool = sorted.filter(c => !best || (best.cp - c.cp) <= 120);
+        const activePool = pool.length > 0 ? pool : sorted;
+        let pick = null;
+        let bestScore = -Infinity;
+        for (const c of activePool) {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            if (!m) continue;
+            let score = c.cp;
+            const san = String(m.san || '');
+            if (m.piece === 'q' && m.captured === 'q') score -= 90;
+            if (san.includes('+')) score += 55;
+            if (m.captured) score += 30;
+            if (board) {
+                if (isGenuineSacrificeCandidate(board, m, ChessClass, fen)) score += 95;
+                const oppColor = (m.color || 'w') === 'w' ? 'b' : 'w';
+                const oppKing = findKingRC(board, oppColor);
+                const toRC = algToRC(m.to);
+                if (oppKing && toRC && Math.max(Math.abs(toRC.r - oppKing.r), Math.abs(toRC.c - oppKing.c)) <= 2) {
+                    score += 40;
+                }
+                if (m.piece === 'p' && toRC && (toRC.c <= 2 || toRC.c >= 5)) {
+                    const destRank = 8 - toRC.r;
+                    if ((m.color === 'w' && destRank >= 4) || (m.color === 'b' && destRank <= 5)) {
+                        score += 35;
+                    }
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                pick = c.uci;
+            }
+        }
+        return { uci: pick || pickBestFallback(), source: 'special:gambit' };
+    }
+
+    if (specialMode === 'pacifist') {
+        const quietFromSorted = sorted.filter(c => {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            return m && !m.captured;
+        });
+        const trulyQuiet = quietFromSorted.filter(c => {
+            const m = getMoveFromUci(legalMoves, c.uci);
+            return m && !String(m.san || '').includes('+') && !String(m.san || '').includes('#');
+        });
+        if (trulyQuiet.length > 0) return { uci: trulyQuiet[0].uci, source: 'special:pacifist' };
+        if (quietFromSorted.length > 0) return { uci: quietFromSorted[0].uci, source: 'special:pacifist' };
+
+        const quietLegal = legalMoves.filter(m => !m.captured);
+        if (quietLegal.length > 0) {
+            let bestQuiet = quietLegal[0];
+            let lowestLoss = Infinity;
+            for (const m of quietLegal) {
+                const loss = board ? computeMaterialHangLoss(board, m) : 0;
+                const checkPenalty = String(m.san || '').includes('+') ? 0.5 : 0;
+                if (loss + checkPenalty < lowestLoss) {
+                    lowestLoss = loss + checkPenalty;
+                    bestQuiet = m;
+                }
+            }
+            return { uci: moveToUci(bestQuiet), source: 'special:pacifist' };
+        }
+        return { uci: pickBestFallback(), source: 'special:pacifist' };
+    }
+
+    return { uci: pickBestFallback(), source: 'best' };
+}
+
 export function chooseBotMove({
     candidates = [],
     fallbackMove = null,
@@ -1130,7 +1611,9 @@ export function chooseBotMove({
     level = 4,
     bot = null,
     ply = 0,
-    rng = Math.random
+    rng = Math.random,
+    ChessClass = null,
+    fenHistory = []
 }) {
     const profile = bot ? getEngineConfigForBot(bot, level) : getDifficultyProfile(level);
     const legalUcis = new Set((legalMoves || []).map(moveToUci));
@@ -1157,6 +1640,24 @@ export function chooseBotMove({
         sorted.push({ ...c, uci: key });
     }
     sorted.sort((a, b) => b.cp - a.cp);
+
+    // 1b. Special strategy bots (Trickyfish, Brilliantfish, Stalefish, Matefish, Blunderfish, Checkfish, Gambifish, Pacifish)
+    if (bot?.specialMode) {
+        const specialResult = chooseSpecialBotMove({
+            specialMode: bot.specialMode,
+            sorted,
+            fallbackMove,
+            legalMoves,
+            fen,
+            ply,
+            rng,
+            ChessClass,
+            fenHistory
+        });
+        if (specialResult?.uci && isLegal(specialResult.uci)) {
+            return specialResult;
+        }
+    }
 
     // Phase-aware blunder adjustment for bots with full style DNA
     const style = bot?.style || null;

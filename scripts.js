@@ -74,7 +74,10 @@ let boardConfig = {
 
 let gameSettings = {
     mode: 'ai', // 'ai', 'human', 'ai-vs-ai', 'p2p'
-    bot: 'stockfish', // 'stockfish', 'gotham', 'mittens'
+    bot: 'stockfish', // 'stockfish', 'gotham', 'mittens', 'magnus', ...
+    aiBotWhite: 'magnus',
+    aiBotBlack: 'hikaru',
+    aiVsAiSpeed: 'normal', // 'slow' | 'normal' | 'fast' | 'turbo'
     timeControl: 'standard', // bullet, blitz, standard, unlimited, custom
     difficulty: 4, // 1-10
     aiDifficultyWhite: 5,
@@ -185,7 +188,18 @@ let gameState = {
     engineCandidates: [],
     engineDifficultyLevel: 4,
     engineBot: null,
+    engineGeneration: 0,
+    engineSearchActive: false,
+    engineStopInFlight: false,
+    aiVsAiPaused: false,
     generation: 0
+};
+
+const AI_VS_AI_SPEED_DELAYS = {
+    slow: 1100,
+    normal: 420,
+    fast: 150,
+    turbo: 40
 };
 
 // --- Online P2P session state ------------------------------------------------
@@ -537,12 +551,14 @@ function setupMenuListeners() {
         elements.menu.inputs.aiWhiteSlider.addEventListener('input', (e) => {
             gameSettings.aiDifficultyWhite = parseInt(e.target.value, 10);
             updateDifficultyLabels();
+            renderAiDuelUI();
         });
     }
     if (elements.menu.inputs.aiBlackSlider) {
         elements.menu.inputs.aiBlackSlider.addEventListener('input', (e) => {
             gameSettings.aiDifficultyBlack = parseInt(e.target.value, 10);
             updateDifficultyLabels();
+            renderAiDuelUI();
         });
     }
 
@@ -599,6 +615,7 @@ function updateMenuVisibility() {
         aiSection.style.display = 'block';
         if (botSection) botSection.style.display = 'none';
         if (humanOptionsSection) humanOptionsSection.style.display = 'none';
+        renderAiDuelUI();
     } else if (mode === 'p2p') {
         diffSection.style.display = 'none';
         aiSection.style.display = 'none';
@@ -639,6 +656,7 @@ function initEngine() {
                     gameState.isEngineReady = true;
                     console.log('[Stockfish] Engine is ready!');
                 } else if (typeof msg === 'string' && msg.startsWith('info ')) {
+                    if (gameState.engineStopInFlight || gameState.engineGeneration !== gameState.generation) return;
                     const parsed = parseMultiPVInfo(msg);
                     if (parsed) {
                         const existingIdx = gameState.engineCandidates.findIndex(c => c.multipv === parsed.multipv);
@@ -652,6 +670,15 @@ function initEngine() {
                         }
                     }
                 } else if (typeof msg === 'string' && msg.startsWith('bestmove')) {
+                    gameState.engineSearchActive = false;
+                    if (gameState.engineStopInFlight) {
+                        gameState.engineStopInFlight = false;
+                        gameState.isEngineThinking = false;
+                        gameState.engineFen = null;
+                        gameState.engineCandidates = [];
+                        checkEngineTurn();
+                        return;
+                    }
                     gameState.isEngineThinking = false;
                     const move = msg.split(' ')[1];
                     console.log('[Stockfish] Best move:', move);
@@ -693,9 +720,15 @@ function startGame() {
     gameState.increment = 0;
     gameState.tenWarned = new Set();
     gameState.offlineLastTick = Date.now();
+    if (gameState.stockfish && gameState.engineSearchActive && !gameState.engineStopInFlight) {
+        gameState.engineStopInFlight = true;
+        gameState.stockfish.postMessage('stop');
+    }
     gameState.generation++;
     gameState.isEngineThinking = false;
     gameState.engineFen = null;
+    gameState.engineCandidates = [];
+    gameState.aiVsAiPaused = false;
     cancelBlunderCheck();
     cancelLaserEffect();
 
@@ -745,16 +778,35 @@ function startGame() {
     }
 
     syncTableModeUI({ rerender: false });
+    if (!online && gameSettings.mode === 'ai-vs-ai') {
+        const wBot = getBotById(gameSettings.aiBotWhite);
+        const bBot = getBotById(gameSettings.aiBotBlack);
+        const wElo = wBot.id === 'stockfish' ? getDifficultyProfile(gameSettings.aiDifficultyWhite).elo : (wBot.rating || 1200);
+        const bElo = bBot.id === 'stockfish' ? getDifficultyProfile(gameSettings.aiDifficultyBlack).elo : (bBot.rating || 1200);
+        game.header('White', wBot.displayName, 'Black', bBot.displayName, 'WhiteElo', String(wElo), 'BlackElo', String(bElo));
+    } else if (!online && gameSettings.mode === 'ai') {
+        const bot = getBotById(gameSettings.bot);
+        const botElo = bot.id === 'stockfish' ? getDifficultyProfile(gameSettings.difficulty).elo : (bot.rating || 1200);
+        if (gameSettings.aiColor === 'white') {
+            game.header('White', bot.displayName, 'Black', 'Vous', 'WhiteElo', String(botElo));
+        } else {
+            game.header('White', 'Vous', 'Black', bot.displayName, 'BlackElo', String(botElo));
+        }
+    }
     applyPlayerIdentityUI();
     renderBoard();
     updateUI();
     startTimer();
     updateControlsState();
+    syncAiVsAiLiveBar();
     updateOnlineGameStatus();
     maybePrefetchHumanPosition();
     if (!online && gameSettings.mode === 'ai') {
         lastBotDialoguePly = -10;
         triggerBotDialogue('start', { force: true });
+    } else if (!online && gameSettings.mode === 'ai-vs-ai') {
+        lastBotDialoguePly = -10;
+        triggerBotDialogue('start', { force: true, color: 'w' });
     }
 
     checkEngineTurn();
@@ -980,21 +1032,25 @@ function finalizeMove(from, to, promotion = 'q', source = 'human', remoteClock =
 
 function checkEngineTurn() {
     if (gameSettings.mode === 'human' || gameSettings.mode === 'p2p') return;
-    if (!game || gameState.isGameOver || gameState.isEngineThinking) return;
+    if (!game || gameState.isGameOver || gameState.isEngineThinking || gameState.engineStopInFlight) return;
+    if (gameSettings.mode === 'ai-vs-ai' && gameState.aiVsAiPaused) return;
 
     const turn = game.turn();
     let shouldPlay = false;
     let difficultyLevel = 1;
+    let activeBotId = null;
 
     if (gameSettings.mode === 'ai-vs-ai') {
         shouldPlay = true;
         difficultyLevel = (turn === 'w') ? gameSettings.aiDifficultyWhite : gameSettings.aiDifficultyBlack;
+        activeBotId = (turn === 'w') ? gameSettings.aiBotWhite : gameSettings.aiBotBlack;
     } else if (gameSettings.mode === 'ai') {
         // AI plays one color
         if ((gameSettings.aiColor === 'white' && turn === 'w') ||
             (gameSettings.aiColor === 'black' && turn === 'b')) {
             shouldPlay = true;
             difficultyLevel = gameSettings.difficulty;
+            activeBotId = gameSettings.bot;
         }
     }
 
@@ -1008,14 +1064,24 @@ function checkEngineTurn() {
         gameState.isEngineThinking = true;
         const generation = gameState.generation;
         const expectedFen = game.fen();
-        const delay = gameSettings.aiDelay ? Math.random() * 500 + 500 : 100;
+        const delay = gameSettings.mode === 'ai-vs-ai'
+            ? (AI_VS_AI_SPEED_DELAYS[gameSettings.aiVsAiSpeed] ?? 420)
+            : (gameSettings.aiDelay ? Math.random() * 500 + 500 : 100);
 
         setTimeout(() => {
-            if (generation !== gameState.generation || !gameState.stockfish) {
+            if (generation !== gameState.generation || !gameState.stockfish || gameState.engineStopInFlight) {
                 gameState.isEngineThinking = false;
                 return;
             }
-            const activeBotObj = (gameSettings.mode === 'ai') ? getBotById(gameSettings.bot) : null;
+            if (gameSettings.mode === 'ai-vs-ai' && gameState.aiVsAiPaused) {
+                gameState.isEngineThinking = false;
+                return;
+            }
+            if (expectedFen !== game.fen()) {
+                gameState.isEngineThinking = false;
+                return;
+            }
+            const activeBotObj = activeBotId ? getBotById(activeBotId) : null;
             const resolvedBot = (activeBotObj && activeBotObj.id !== 'stockfish')
                 ? (activeBotObj.isCustom ? activeBotObj : getPresetBot(activeBotObj.id, window.Chess))
                 : null;
@@ -1024,6 +1090,7 @@ function checkEngineTurn() {
             gameState.engineCandidates = [];
             gameState.engineDifficultyLevel = difficultyLevel;
             gameState.engineBot = resolvedBot;
+            gameState.engineGeneration = generation;
 
             // Play preset/custom bot opening book immediately without waiting for Stockfish
             if (gameState.engineBot?.openingBook) {
@@ -1035,7 +1102,9 @@ function checkEngineTurn() {
                     fen: expectedFen,
                     level: difficultyLevel,
                     bot: gameState.engineBot,
-                    ply: gameState.history.length
+                    ply: gameState.history.length,
+                    ChessClass: window.Chess,
+                    fenHistory: gameState.history.map(h => h.fen)
                 });
                 if (bookChoice.source === 'book' && bookChoice.uci) {
                     gameState.isEngineThinking = false;
@@ -1049,7 +1118,9 @@ function checkEngineTurn() {
             }
 
             // Configure real Stockfish 19 strength separation (Skill Level + native UCI_Elo + MultiPV)
-            const neededPV = gameState.engineBot?.style ? Math.max(profile.multiPV, 4) : profile.multiPV;
+            const neededPV = gameState.engineBot?.specialMode
+                ? Math.max(profile.multiPV, 10)
+                : (gameState.engineBot?.style ? Math.max(profile.multiPV, 4) : profile.multiPV);
             if (profile.uciLimitStrength && profile.uciElo) {
                 gameState.stockfish.postMessage('setoption name UCI_LimitStrength value true');
                 gameState.stockfish.postMessage(`setoption name UCI_Elo value ${Math.max(1320, Math.min(3190, profile.uciElo))}`);
@@ -1059,7 +1130,9 @@ function checkEngineTurn() {
             }
             gameState.stockfish.postMessage(`setoption name MultiPV value ${neededPV}`);
             gameState.stockfish.postMessage(`position fen ${expectedFen}`);
-            gameState.stockfish.postMessage(`go depth ${profile.depth}`);
+            const movetimePart = profile.movetime ? ` movetime ${profile.movetime}` : '';
+            gameState.engineSearchActive = true;
+            gameState.stockfish.postMessage(`go depth ${profile.depth}${movetimePart}`);
         }, delay);
     }
 }
@@ -1069,13 +1142,14 @@ function onEngineMove(moveString) {
     if (!moveString || isP2PGameActive()) return;
     // Ignore a late engine reply computed for a position that no longer exists
     // (new game, undo, mode switch).
-    if (gameState.engineFen && gameState.engineFen !== game.fen()) {
+    if (gameState.engineGeneration !== gameState.generation || !gameState.engineFen || gameState.engineFen !== game.fen()) {
         gameState.engineFen = null;
         gameState.engineCandidates = [];
         return;
     }
 
     const expectedFen = game.fen();
+    const turnBeforeMove = game.turn();
     const legalMoves = game.moves({ verbose: true });
     const choice = chooseBotMove({
         candidates: gameState.engineCandidates,
@@ -1084,15 +1158,19 @@ function onEngineMove(moveString) {
         fen: expectedFen,
         level: gameState.engineDifficultyLevel || gameSettings.difficulty,
         bot: gameState.engineBot,
-        ply: gameState.history.length
+        ply: gameState.history.length,
+        ChessClass: window.Chess,
+        fenHistory: gameState.history.map(h => h.fen)
     });
 
     gameState.engineFen = null;
     gameState.engineCandidates = [];
     const chosen = choice.uci || moveString;
     if (!chosen || chosen === '(none)' || chosen.length < 4) return;
-    if (choice.source === 'blunder' || choice.source === 'random') {
-        triggerBotDialogue('botBlunder');
+    if (['blunder', 'random', 'special:blunder', 'special:selfmate'].includes(choice.source)) {
+        triggerBotDialogue('botBlunder', { color: turnBeforeMove });
+    } else if (choice.source === 'special:brilliant') {
+        triggerBotDialogue('playerBlunder', { color: turnBeforeMove });
     }
     const from = chosen.substring(0, 2);
     const to = chosen.substring(2, 4);
@@ -1118,6 +1196,7 @@ function updateControlsState() {
     }
     elements.controls.analyze.disabled = !hasHistory;
     elements.controls.export.disabled = !hasHistory;
+    syncAiVsAiLiveBar();
 }
 
 // --- Interaction, Rendering, Utils (Keep mostly same but condensed) ---
@@ -1760,11 +1839,24 @@ function endGame(winner, reason, options = {}) {
 
     const title = elements.screens.end.querySelector('#end-title');
     const subtitle = elements.screens.end.querySelector('#end-reason');
-    title.textContent = resolved.title;
-    title.classList.remove('is-victory', 'is-defeat', 'is-draw');
-    if (resolved.outcome === 'win') title.classList.add('is-victory');
-    else if (resolved.outcome === 'lose') title.classList.add('is-defeat');
-    else if (resolved.outcome === 'draw') title.classList.add('is-draw');
+    if (!online && gameSettings.mode === 'ai-vs-ai') {
+        if (resolved.outcome === 'draw') {
+            title.textContent = 'Partie nulle';
+            title.classList.remove('is-victory', 'is-defeat', 'is-draw');
+            title.classList.add('is-draw');
+        } else {
+            const winBot = getBotById(resolved.winner === 'w' ? gameSettings.aiBotWhite : gameSettings.aiBotBlack);
+            title.textContent = `Victoire de ${winBot.displayName}`;
+            title.classList.remove('is-victory', 'is-defeat', 'is-draw');
+            title.classList.add('is-victory');
+        }
+    } else {
+        title.textContent = resolved.title;
+        title.classList.remove('is-victory', 'is-defeat', 'is-draw');
+        if (resolved.outcome === 'win') title.classList.add('is-victory');
+        else if (resolved.outcome === 'lose') title.classList.add('is-defeat');
+        else if (resolved.outcome === 'draw') title.classList.add('is-draw');
+    }
     subtitle.textContent = reason;
 
     const playAgainBtn = document.getElementById('modal-play-again');
@@ -1799,6 +1891,12 @@ function endGame(winner, reason, options = {}) {
             resolved.outcome === 'win' ? 'playerWin' : resolved.outcome === 'lose' ? 'botWin' : 'draw',
             { force: true }
         );
+    } else if (!online && gameSettings.mode === 'ai-vs-ai') {
+        if (resolved.outcome === 'draw') {
+            triggerBotDialogue('draw', { force: true, color: 'w' });
+        } else {
+            triggerBotDialogue('botWin', { force: true, color: resolved.winner });
+        }
     }
 }
 
@@ -2013,6 +2111,8 @@ let laserTimeout = null;
 let audioCtx = null;
 let lastBotDialoguePly = -10;
 let activeBotTierFilter = 'all';
+let activeDuelSide = 'white';
+let activeDuelTierFilter = 'all';
 let dnaModalState = { bot: null, category: 'all', query: '' };
 
 // Bots that already revealed their corrupted face stay that way permanently.
@@ -2344,8 +2444,11 @@ function renderCustomBotCards() {
             if (gameSettings.bot === id) {
                 gameSettings.bot = 'stockfish';
             }
+            if (gameSettings.aiBotWhite === id) gameSettings.aiBotWhite = 'stockfish';
+            if (gameSettings.aiBotBlack === id) gameSettings.aiBotBlack = 'stockfish';
             renderPresetBotGrid();
             renderCustomBotCards();
+            renderAiDuelUI();
             updateSelectedBotBanner();
             applyBotUI();
             if (typeof showToast === 'function') showToast(`Bot "${target.displayName}" supprimé.`, 'info');
@@ -2353,10 +2456,191 @@ function renderCustomBotCards() {
     });
 }
 
+function renderAiDuelSlot(side) {
+    const botId = side === 'white' ? gameSettings.aiBotWhite : gameSettings.aiBotBlack;
+    const stockfishLvl = side === 'white' ? gameSettings.aiDifficultyWhite : gameSettings.aiDifficultyBlack;
+    const bot = getBotById(botId);
+    const slotEl = document.getElementById(`ai-duel-slot-${side}`);
+    const avEl = document.getElementById(`ai-duel-avatar-${side}`);
+    const nameEl = document.getElementById(`ai-duel-name-${side}`);
+    const metaEl = document.getElementById(`ai-duel-meta-${side}`);
+    const lvlWrap = document.getElementById(`ai-${side}-level-wrap`);
+
+    if (slotEl) {
+        const isActive = activeDuelSide === side;
+        slotEl.classList.toggle('active', isActive);
+        slotEl.setAttribute('aria-pressed', String(isActive));
+    }
+    if (avEl) {
+        if (bot.normalImage) {
+            avEl.style.background = '';
+            avEl.innerHTML = `<img src="${escapeHtml(bot.normalImage)}" alt="${escapeHtml(bot.displayName)}">`;
+        } else {
+            avEl.style.background = bot.accentColor || '#81b64c';
+            avEl.innerHTML = `<span class="bot-avatar-initials">${escapeHtml(getBotInitials(bot.displayName))}</span>`;
+        }
+    }
+    if (nameEl) nameEl.textContent = bot.displayName;
+    if (metaEl) {
+        const elo = bot.id === 'stockfish' ? `Niv. ${stockfishLvl}` : `${bot.rating}`;
+        const badge = bot.isCustom ? 'Custom' : (bot.badge || bot.style?.label || 'Bot');
+        metaEl.textContent = `${elo} · ${badge}`;
+    }
+    if (lvlWrap) {
+        lvlWrap.classList.toggle('hidden', bot.id !== 'stockfish');
+    }
+}
+
+function renderAiDuelUI() {
+    const grid = document.getElementById('ai-duel-bot-grid');
+    renderAiDuelSlot('white');
+    renderAiDuelSlot('black');
+
+    document.querySelectorAll('#ai-duel-speed .ai-duel-speed-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.speed === gameSettings.aiVsAiSpeed);
+    });
+    if (!grid) return;
+
+    const allBots = [...PRESET_BOTS, ...customBots];
+    const filtered = allBots.filter(b => {
+        if (activeDuelTierFilter === 'all') return true;
+        if (activeDuelTierFilter === 'custom') return Boolean(b.isCustom);
+        return b.tier === activeDuelTierFilter;
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '<div class="custom-bot-status" style="grid-column:1/-1;text-align:center;">Aucun bot dans cette catégorie.</div>';
+        return;
+    }
+
+    grid.innerHTML = filtered.map(bot => {
+        const isW = gameSettings.aiBotWhite === bot.id;
+        const isB = gameSettings.aiBotBlack === bot.id;
+        const dotColor = bot.isCustom ? '#9e7bdb' : (bot.id === 'stockfish' ? '#81b64c' : getTierColor(bot.tier));
+        const eloText = bot.id === 'stockfish'
+            ? `Niv. ${activeDuelSide === 'white' ? gameSettings.aiDifficultyWhite : gameSettings.aiDifficultyBlack}`
+            : `${bot.rating}`;
+        const avatarHtml = bot.normalImage
+            ? `<img src="${escapeHtml(bot.normalImage)}" alt="${escapeHtml(bot.displayName)}">`
+            : `<span class="bot-avatar-initials">${escapeHtml(getBotInitials(bot.displayName))}</span>`;
+        const avatarStyle = bot.normalImage ? '' : ` style="background:${escapeHtml(bot.accentColor || '#81b64c')};"`;
+        const badges = (isW || isB)
+            ? `<span class="ai-duel-pick-badges">${isW ? '<span class="ai-duel-pick-badge is-w">B</span>' : ''}${isB ? '<span class="ai-duel-pick-badge is-b">N</span>' : ''}</span>`
+            : '';
+        return `
+            <button type="button" class="bot-card${isW ? ' is-selected-white' : ''}${isB ? ' is-selected-black' : ''}" data-duel-bot-id="${escapeHtml(bot.id)}">
+                <span class="bot-tier-dot" style="background:${dotColor};"></span>
+                ${badges}
+                <span class="bot-avatar"${avatarStyle}>${avatarHtml}</span>
+                <span class="bot-name">${escapeHtml(bot.displayName)}</span>
+                <span class="bot-elo-badge">${escapeHtml(eloText)}</span>
+                <span class="bot-card-trait">${escapeHtml(bot.isCustom ? 'Custom' : (bot.badge || ''))}</span>
+            </button>
+        `;
+    }).join('');
+
+    grid.querySelectorAll('[data-duel-bot-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-duel-bot-id');
+            if (activeDuelSide === 'white') gameSettings.aiBotWhite = id;
+            else gameSettings.aiBotBlack = id;
+            renderAiDuelUI();
+        });
+    });
+}
+
+function syncAiVsAiLiveBar() {
+    const bar = document.getElementById('ai-vs-ai-live-bar');
+    if (!bar) return;
+    const isArena = gameSettings.mode === 'ai-vs-ai' && !isP2PGameActive();
+    bar.classList.toggle('hidden', !isArena);
+    if (!isArena) return;
+
+    const pauseBtn = document.getElementById('ai-vs-ai-pause-btn');
+    if (pauseBtn) {
+        pauseBtn.classList.toggle('is-paused', gameState.aiVsAiPaused);
+        pauseBtn.innerHTML = gameState.aiVsAiPaused
+            ? '<i class="fas fa-play" aria-hidden="true"></i><span>Reprendre</span>'
+            : '<i class="fas fa-pause" aria-hidden="true"></i><span>Pause</span>';
+    }
+    document.querySelectorAll('#ai-vs-ai-live-bar .ai-live-speed-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.aiSpeed === gameSettings.aiVsAiSpeed);
+    });
+}
+
+function initAiDuelUI() {
+    document.getElementById('ai-duel-slot-white')?.addEventListener('click', () => {
+        activeDuelSide = 'white';
+        renderAiDuelUI();
+    });
+    document.getElementById('ai-duel-slot-black')?.addEventListener('click', () => {
+        activeDuelSide = 'black';
+        renderAiDuelUI();
+    });
+    document.getElementById('ai-duel-swap-btn')?.addEventListener('click', () => {
+        const tmpBot = gameSettings.aiBotWhite;
+        gameSettings.aiBotWhite = gameSettings.aiBotBlack;
+        gameSettings.aiBotBlack = tmpBot;
+        const tmpLvl = gameSettings.aiDifficultyWhite;
+        gameSettings.aiDifficultyWhite = gameSettings.aiDifficultyBlack;
+        gameSettings.aiDifficultyBlack = tmpLvl;
+        renderAiDuelUI();
+    });
+    document.getElementById('ai-duel-random-btn')?.addEventListener('click', () => {
+        const pool = [...PRESET_BOTS, ...customBots];
+        if (pool.length === 0) return;
+        const i1 = Math.floor(Math.random() * pool.length);
+        let i2 = Math.floor(Math.random() * pool.length);
+        if (pool.length > 1 && i2 === i1) i2 = (i1 + 1) % pool.length;
+        gameSettings.aiBotWhite = pool[i1].id;
+        gameSettings.aiBotBlack = pool[i2].id;
+        renderAiDuelUI();
+    });
+    document.querySelectorAll('#ai-duel-tier-tabs .bot-tier-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+            activeDuelTierFilter = btn.dataset.tier || 'all';
+            document.querySelectorAll('#ai-duel-tier-tabs .bot-tier-tab').forEach(b =>
+                b.classList.toggle('active', b === btn)
+            );
+            renderAiDuelUI();
+        });
+    });
+    document.querySelectorAll('#ai-duel-speed .ai-duel-speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            gameSettings.aiVsAiSpeed = btn.dataset.speed || 'normal';
+            renderAiDuelUI();
+            syncAiVsAiLiveBar();
+        });
+    });
+    document.getElementById('ai-duel-open-custom-btn')?.addEventListener('click', () => {
+        document.getElementById('open-custom-bot-btn')?.click();
+    });
+    document.getElementById('ai-vs-ai-pause-btn')?.addEventListener('click', () => {
+        gameState.aiVsAiPaused = !gameState.aiVsAiPaused;
+        syncAiVsAiLiveBar();
+        if (!gameState.aiVsAiPaused) checkEngineTurn();
+    });
+    document.querySelectorAll('#ai-vs-ai-live-bar .ai-live-speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            gameSettings.aiVsAiSpeed = btn.dataset.aiSpeed || 'normal';
+            renderAiDuelUI();
+            syncAiVsAiLiveBar();
+        });
+    });
+    document.getElementById('ai-vs-ai-dna-white')?.addEventListener('click', () => {
+        openBotDnaModal(getBotById(gameSettings.aiBotWhite));
+    });
+    document.getElementById('ai-vs-ai-dna-black')?.addEventListener('click', () => {
+        openBotDnaModal(getBotById(gameSettings.aiBotBlack));
+    });
+    renderAiDuelUI();
+}
+
 function initCustomBotsUI() {
     loadCustomBots();
     renderPresetBotGrid();
     renderCustomBotCards();
+    initAiDuelUI();
     updateSelectedBotBanner();
 
     // Color selector ('white' | 'random' | 'black')
@@ -2647,10 +2931,16 @@ function initCustomBotsUI() {
         const finalBot = { ...pendingBot, displayName: cleanName };
         customBots.unshift(finalBot);
         saveCustomBots();
-        gameSettings.bot = finalBot.id;
-        syncDifficultySliderToLevel(finalBot.level);
+        if (gameSettings.mode === 'ai-vs-ai') {
+            if (activeDuelSide === 'white') gameSettings.aiBotWhite = finalBot.id;
+            else gameSettings.aiBotBlack = finalBot.id;
+        } else {
+            gameSettings.bot = finalBot.id;
+            syncDifficultySliderToLevel(finalBot.level);
+        }
         renderPresetBotGrid();
         renderCustomBotCards();
+        renderAiDuelUI();
         updateSelectedBotBanner();
         applyBotUI();
         modal.classList.add('hidden');
@@ -2660,14 +2950,25 @@ function initCustomBotsUI() {
     });
 }
 
-function triggerBotDialogue(eventType, { force = false } = {}) {
-    if (gameSettings.mode !== 'ai') return;
+function triggerBotDialogue(eventType, { force = false, color = null } = {}) {
+    if (gameSettings.mode !== 'ai' && gameSettings.mode !== 'ai-vs-ai') return;
+    if (gameSettings.mode === 'ai-vs-ai' && gameSettings.aiVsAiSpeed === 'turbo' && !force) return;
     const ply = gameState.history?.length || 0;
     if (!force && ply - lastBotDialoguePly < 3) return;
-    const bot = getBotById(gameSettings.bot);
+    let bot;
+    let bubbleId = 'black-chat-bubble';
+    if (gameSettings.mode === 'ai-vs-ai') {
+        const speakerColor = color || (game?.turn?.() === 'b' ? 'w' : 'b');
+        bot = getBotById(speakerColor === 'w' ? gameSettings.aiBotWhite : gameSettings.aiBotBlack);
+        const bottomIsWhite = boardConfig.orientation === 'white';
+        const speakerIsBottom = (speakerColor === 'w' && bottomIsWhite) || (speakerColor === 'b' && !bottomIsWhite);
+        bubbleId = speakerIsBottom ? 'white-chat-bubble' : 'black-chat-bubble';
+    } else {
+        bot = getBotById(gameSettings.bot);
+    }
     const text = pickBotDialogue(bot, eventType);
     if (!text) return;
-    const bubble = document.getElementById('black-chat-bubble');
+    const bubble = document.getElementById(bubbleId);
     if (!bubble) return;
     lastBotDialoguePly = ply;
     bubble.textContent = text;
@@ -2696,12 +2997,10 @@ function initEvilAlwaysSetting() {
     });
 }
 
-function applyBotUI(forceEvil = null) {
-    if (isP2PGameActive()) return;
-    const bot = getBotById(gameSettings.bot);
-    const avatar = document.getElementById('top-avatar');
-    const nameEl = document.getElementById('top-player-name');
-    const ratingEl = document.getElementById('top-player-rating');
+function renderPlayerCardForBot(slot, bot, stockfishLevel = 4, forceEvil = null) {
+    const avatar = document.getElementById(`${slot}-avatar`);
+    const nameEl = document.getElementById(`${slot}-player-name`);
+    const ratingEl = document.getElementById(`${slot}-player-rating`);
     const isImageBot = !!(bot.normalImage || bot.evilImage);
     const showEvil = !bot.isCustom && (forceEvil === true || !!corruptedBots[bot.id] || gameSettings.evilAlways);
 
@@ -2729,9 +3028,24 @@ function applyBotUI(forceEvil = null) {
     if (nameEl) nameEl.textContent = bot.displayName;
     if (ratingEl) {
         ratingEl.textContent = (bot.id === 'stockfish')
-            ? getDifficultyProfile(gameSettings.difficulty).elo
+            ? getDifficultyProfile(stockfishLevel).elo
             : bot.rating;
     }
+}
+
+function applyBotUI(forceEvil = null) {
+    if (isP2PGameActive()) return;
+    if (gameSettings.mode === 'ai-vs-ai') {
+        const bottomIsWhite = boardConfig.orientation === 'white';
+        const topBot = getBotById(bottomIsWhite ? gameSettings.aiBotBlack : gameSettings.aiBotWhite);
+        const bottomBot = getBotById(bottomIsWhite ? gameSettings.aiBotWhite : gameSettings.aiBotBlack);
+        const topLvl = bottomIsWhite ? gameSettings.aiDifficultyBlack : gameSettings.aiDifficultyWhite;
+        const bottomLvl = bottomIsWhite ? gameSettings.aiDifficultyWhite : gameSettings.aiDifficultyBlack;
+        renderPlayerCardForBot('top', topBot, topLvl, forceEvil);
+        renderPlayerCardForBot('bottom', bottomBot, bottomLvl, forceEvil);
+        return;
+    }
+    renderPlayerCardForBot('top', getBotById(gameSettings.bot), gameSettings.difficulty, forceEvil);
 }
 
 function initEvaluator() {
@@ -3090,11 +3404,13 @@ function hideBotQuip() {
         clearTimeout(quipTimer);
         quipTimer = null;
     }
-    const bubble = document.getElementById('black-chat-bubble');
-    if (bubble) {
-        bubble.style.display = 'none';
-        bubble.classList.remove('laser-quip');
-        bubble.style.borderColor = '';
+    for (const id of ['black-chat-bubble', 'white-chat-bubble']) {
+        const bubble = document.getElementById(id);
+        if (bubble) {
+            bubble.style.display = 'none';
+            bubble.classList.remove('laser-quip');
+            bubble.style.borderColor = '';
+        }
     }
 }
 
@@ -5143,6 +5459,12 @@ function applyPlayerIdentityUI() {
         topAvatar.innerHTML = '<i class="fas fa-user-secret"></i>';
     }
 
+    const bottomAvatar = document.getElementById('bottom-avatar');
+    if (bottomAvatar && gameSettings.mode !== 'ai-vs-ai') {
+        bottomAvatar.classList.remove('has-avatar', 'bot-gotham', 'bot-mittens');
+        bottomAvatar.style.background = '';
+        bottomAvatar.innerHTML = '<i class="fas fa-user"></i>';
+    }
     if (gameSettings.mode === 'ai') {
         bottomName.textContent = 'Vous';
         applyBotUI();
@@ -5159,8 +5481,8 @@ function applyPlayerIdentityUI() {
             bottomName.textContent = 'Vous';
         }
     } else if (gameSettings.mode === 'ai-vs-ai') {
-        topName.textContent = 'IA (Noirs)';
-        bottomName.textContent = 'IA (Blancs)';
+        applyBotUI();
+        syncAiVsAiLiveBar();
     } else {
         topName.textContent = 'Adversaire';
         bottomName.textContent = 'Vous';

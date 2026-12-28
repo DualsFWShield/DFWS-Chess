@@ -269,8 +269,8 @@ test('scoreStyleBias strongly distinguishes queen trade acceptance vs refusal an
     );
 });
 
-test('all 15 preset bots compile legal opening books, have 132-point DNA, Elo calibration and dialogue', () => {
-    assert.equal(PRESET_BOTS.length, 15);
+test('all 31 preset bots (incl. Champions & Special) compile legal opening books, have 132-point DNA, Elo calibration and dialogue', () => {
+    assert.equal(PRESET_BOTS.length, 31);
     const ids = new Set();
     for (const raw of PRESET_BOTS) {
         assert.ok(!ids.has(raw.id), `duplicate bot id: ${raw.id}`);
@@ -286,8 +286,15 @@ test('all 15 preset bots compile legal opening books, have 132-point DNA, Elo ca
             const report = getBotAnalysisReport(compiled);
             assert.equal(report.totalPoints, 132);
             const cfg = getEngineConfigForBot(compiled);
-            assert.ok(cfg.effectiveElo >= 200 && cfg.effectiveElo <= 3400);
+            assert.ok(cfg.effectiveElo >= 100 && cfg.effectiveElo <= 3400);
         }
+    }
+    // Verify required Champions & Special bots exist
+    for (const requiredId of [
+        'magnus', 'hikaru', 'julien_song', 'mvlagrave', 'firouzja', 'kasparov', 'tal', 'bobby_fischer',
+        'trickyfish', 'brilliantfish', 'stalefish', 'matefish', 'blunderfish', 'checkfish', 'gambifish', 'pacifish'
+    ]) {
+        assert.ok(ids.has(requiredId), `missing bot id: ${requiredId}`);
     }
     // Sven loves queen trades while Nelson avoids them
     const sven = getPresetBot('sven', Chess);
@@ -295,4 +302,152 @@ test('all 15 preset bots compile legal opening books, have 132-point DNA, Elo ca
     assert.ok(sven.style.queenTradeAcceptance > 0.8);
     assert.ok(nelson.style.queenTradeAcceptance < 0.2);
     assert.ok(nelson.style.earlyQueenSortieRate > 0.8);
+});
+
+test('special strategy bots exhibit their signature behaviors', () => {
+    // 1. Matefish (selfmate): after 1. f3 e5, plays 2. g4 allowing Qh4# mate in 1!
+    const gSelfMate = new Chess();
+    gSelfMate.move('f3');
+    gSelfMate.move('e5');
+    const matefish = getPresetBot('matefish', Chess);
+    const selfMatePick = chooseBotMove({
+        candidates: [{ uci: 'e2e4', cp: -20, mate: null }, { uci: 'g2g4', cp: -9900, mate: -1 }],
+        legalMoves: gSelfMate.moves({ verbose: true }),
+        fen: gSelfMate.fen(),
+        bot: matefish,
+        ply: 2,
+        ChessClass: Chess
+    });
+    assert.equal(selfMatePick.uci, 'g2g4');
+    assert.equal(selfMatePick.source, 'special:selfmate');
+
+    // 2. Matefish also avoids delivering checkmate when non-mate exists
+    const gAvoidMate = new Chess('6k1/5Q2/6K1/8/8/8/8/8 w - - 0 1');
+    const avoidMatePick = chooseBotMove({
+        candidates: [{ uci: 'f7g7', cp: 10000, mate: 1 }, { uci: 'f7e8', cp: 900, mate: null }],
+        legalMoves: gAvoidMate.moves({ verbose: true }),
+        fen: gAvoidMate.fen(),
+        bot: matefish,
+        ply: 40,
+        ChessClass: Chess
+    });
+    assert.notEqual(avoidMatePick.uci, 'f7g7');
+
+    // 3. Stalefish (draw): plays immediate stalemate when available & prefers 0 cp over +500 cp
+    const gStale = new Chess('7k/5Q2/6K1/8/8/8/8/8 w - - 0 1');
+    const stalefish = getPresetBot('stalefish', Chess);
+    const stalePick = chooseBotMove({
+        candidates: [{ uci: 'f7g7', cp: 10000, mate: 1 }, { uci: 'f7f6', cp: 0, mate: null }],
+        legalMoves: gStale.moves({ verbose: true }),
+        fen: gStale.fen(),
+        bot: stalefish,
+        ply: 40,
+        ChessClass: Chess
+    });
+    // Wait: f7f6 is stalemate! Verify it produces draw and is picked!
+    const simStale = new Chess(gStale.fen());
+    simStale.move({ from: stalePick.uci.slice(0, 2), to: stalePick.uci.slice(2, 4) });
+    assert.equal(simStale.in_draw(), true, `expected Stalefish to play a draw move, got ${stalePick.uci}`);
+
+    const gEqual = new Chess();
+    const eqPick = chooseBotMove({
+        candidates: [
+            { uci: 'e2e4', cp: 500, mate: null },
+            { uci: 'd2d4', cp: 12, mate: null },
+            { uci: 'a2a3', cp: -320, mate: null }
+        ],
+        legalMoves: gEqual.moves({ verbose: true }),
+        fen: gEqual.fen(),
+        bot: stalefish,
+        ply: 0,
+        ChessClass: Chess
+    });
+    assert.equal(eqPick.uci, 'd2d4');
+
+    // 4. Blunderfish (blunder): hangs its Queen rather than keeping it safe
+    const gBlunder = new Chess('4k3/8/8/4p3/8/8/8/3QK3 w - - 0 10');
+    const blunderfish = getPresetBot('blunderfish', Chess);
+    const blunderPick = chooseBotMove({
+        candidates: [{ uci: 'd1d4', cp: 800, mate: null }, { uci: 'd1e2', cp: 790, mate: null }],
+        legalMoves: gBlunder.moves({ verbose: true }),
+        fen: gBlunder.fen(),
+        bot: blunderfish,
+        ply: 20,
+        ChessClass: Chess
+    });
+    // d1d4 (and d1f3? no, d1-d4 is attacked by Black pawn on e5! Hang loss = 9!)
+    assert.equal(blunderPick.uci, 'd1d4', `expected Blunderfish to hang Queen on d4 to pawn e5, got ${blunderPick.uci}`);
+
+    // 5. Checkfish (check): always gives check when a legal check exists
+    const gCheck = new Chess('4k3/8/8/8/8/8/8/R3K3 w - - 0 10');
+    const checkfish = getPresetBot('checkfish', Chess);
+    const checkPick = chooseBotMove({
+        candidates: [{ uci: 'a1a7', cp: 600, mate: null }, { uci: 'e1e2', cp: 500, mate: null }],
+        legalMoves: gCheck.moves({ verbose: true }),
+        fen: gCheck.fen(),
+        bot: checkfish,
+        ply: 20,
+        ChessClass: Chess
+    });
+    const simCheck = new Chess(gCheck.fen());
+    const mvCheck = simCheck.move({ from: checkPick.uci.slice(0, 2), to: checkPick.uci.slice(2, 4) });
+    assert.ok(mvCheck && mvCheck.san.includes('+'), `expected Checkfish to play a check, got ${checkPick.uci}`);
+
+    // 6. Pacifish (pacifist): refuses capture when safe quiet move exists
+    const gPeace = new Chess('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 10');
+    const pacifish = getPresetBot('pacifish', Chess);
+    const peacePick = chooseBotMove({
+        candidates: [{ uci: 'e4d5', cp: 400, mate: null }, { uci: 'e4e5', cp: 150, mate: null }],
+        legalMoves: gPeace.moves({ verbose: true }),
+        fen: gPeace.fen(),
+        bot: pacifish,
+        ply: 20,
+        ChessClass: Chess
+    });
+    const simPeace = new Chess(gPeace.fen());
+    const mvPeace = simPeace.move({ from: peacePick.uci.slice(0, 2), to: peacePick.uci.slice(2, 4) });
+    assert.ok(mvPeace && !mvPeace.captured, `expected Pacifish to avoid capture, got ${peacePick.uci}`);
+
+    // 7. Trickyfish (tricky): prefers fork over equal quiet move
+    const gFork = new Chess('r3k3/8/8/3N4/8/8/8/4K3 w - - 0 10');
+    const trickyfish = getPresetBot('trickyfish', Chess);
+    const forkPick = chooseBotMove({
+        candidates: [{ uci: 'd5f4', cp: 200, mate: null }, { uci: 'd5c7', cp: 180, mate: null }],
+        legalMoves: gFork.moves({ verbose: true }),
+        fen: gFork.fen(),
+        bot: trickyfish,
+        ply: 20,
+        ChessClass: Chess
+    });
+    assert.equal(forkPick.uci, 'd5c7');
+    assert.equal(forkPick.source, 'special:tricky');
+
+    // 8. Brilliantfish (brilliant): plays sound genuine sacrifice Bxf7+ when available
+    const sacFen = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    const gSac = new Chess(sacFen);
+    const brilliantfish = getPresetBot('brilliantfish', Chess);
+    const sacPick = chooseBotMove({
+        candidates: [{ uci: 'd2d3', cp: 30, mate: null }, { uci: 'c4f7', cp: -40, mate: null }],
+        legalMoves: gSac.moves({ verbose: true }),
+        fen: sacFen,
+        bot: brilliantfish,
+        ply: 6,
+        ChessClass: Chess
+    });
+    assert.equal(sacPick.uci, 'c4f7');
+    assert.equal(sacPick.source, 'special:brilliant');
+
+    // 9. Gambifish (gambit): avoids Queen trade when sharp attack is close
+    const gGambit = new Chess('3qk3/8/8/8/8/8/8/3QK3 w - - 0 12');
+    const gambifish = getPresetBot('gambifish', Chess);
+    const gamPick = chooseBotMove({
+        candidates: [{ uci: 'd1d8', cp: 20, mate: null }, { uci: 'd1h5', cp: 10, mate: null }],
+        legalMoves: gGambit.moves({ verbose: true }),
+        fen: gGambit.fen(),
+        bot: gambifish,
+        ply: 12,
+        ChessClass: Chess
+    });
+    assert.equal(gamPick.uci, 'd1h5');
+    assert.equal(gamPick.source, 'special:gambit');
 });

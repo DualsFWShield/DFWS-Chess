@@ -110,7 +110,7 @@
             <!-- Right Panel: Player Info & Controls (Mobile Bottom) -->
             <section class="panel player-panel">
                 <div class="player-card" id="bottom-player-card">
-                    <div class="avatar-container">
+                    <div class="avatar-container" id="bottom-avatar">
                         <i class="fas fa-user"></i>
                     </div>
                     <div class="player-info">
@@ -137,6 +137,22 @@
                             class="fas fa-search" aria-hidden="true"></i></button>
                     <button id="export-button" class="ctrl-btn" title="Exporter PGN" aria-label="Exporter la partie en PGN" disabled><i
                             class="fas fa-download" aria-hidden="true"></i></button>
+                </div>
+
+                <div id="ai-vs-ai-live-bar" class="ai-vs-ai-live-bar hidden" aria-label="Contrôles IA vs IA">
+                    <button type="button" id="ai-vs-ai-pause-btn" class="ai-live-btn" title="Pause / Reprendre">
+                        <i class="fas fa-pause" aria-hidden="true"></i><span>Pause</span>
+                    </button>
+                    <div class="ai-live-speed-group" role="group" aria-label="Vitesse IA vs IA">
+                        <button type="button" class="ai-live-speed-btn" data-ai-speed="slow">Lent</button>
+                        <button type="button" class="ai-live-speed-btn active" data-ai-speed="normal">Normal</button>
+                        <button type="button" class="ai-live-speed-btn" data-ai-speed="fast">Rapide</button>
+                        <button type="button" class="ai-live-speed-btn" data-ai-speed="turbo">Turbo</button>
+                    </div>
+                    <div class="ai-live-dna-group">
+                        <button type="button" id="ai-vs-ai-dna-white" class="ai-live-btn ai-live-dna-btn" title="ADN Blancs"><i class="fas fa-dna" aria-hidden="true"></i><span>B</span></button>
+                        <button type="button" id="ai-vs-ai-dna-black" class="ai-live-btn ai-live-dna-btn" title="ADN Noirs"><i class="fas fa-dna" aria-hidden="true"></i><span>N</span></button>
+                    </div>
                 </div>
 
                 <section id="eval5-panel" class="eval5-panel" aria-label="Décomposition d'évaluation 5 couleurs"></section>
@@ -231,6 +247,8 @@
                         <button type="button" class="bot-tier-tab" data-tier="intermediate">Intermédiaire</button>
                         <button type="button" class="bot-tier-tab" data-tier="advanced">Avancé</button>
                         <button type="button" class="bot-tier-tab" data-tier="master">Maître</button>
+                        <button type="button" class="bot-tier-tab" data-tier="pro">Champions</button>
+                        <button type="button" class="bot-tier-tab" data-tier="special">Spéciaux</button>
                         <button type="button" class="bot-tier-tab" data-tier="custom">Custom</button>
                     </div>
 
@@ -430,15 +448,66 @@
                     <div class="difficulty-label"><span id="difficulty-name">Intermédiaire (Bas) · ~900 Elo</span></div>
                 </div>
 
-                <!-- Dual Difficulty (AI vs AI) -->
-                <div id="ai-vs-ai-section" class="menu-section" style="display: none;">
-                    <h3>Niveau Blancs</h3>
-                    <input type="range" id="ai-white-slider" min="1" max="10" value="5" class="slider" aria-label="Niveau de l’IA Blancs">
-                    <div class="difficulty-label"><span id="ai-white-name">Intermédiaire · ~1150 Elo</span></div>
+                <!-- Dual Bot Arena (AI vs AI) -->
+                <div id="ai-vs-ai-section" class="menu-section ai-duel-section" style="display: none;">
+                    <h3>Arène Bots (Blancs vs Noirs)</h3>
+                    <div class="ai-duel-matchup">
+                        <button type="button" id="ai-duel-slot-white" class="ai-duel-slot active" data-side="white" aria-pressed="true">
+                            <span class="ai-duel-side-tag">Blancs</span>
+                            <span class="ai-duel-slot-avatar" id="ai-duel-avatar-white"></span>
+                            <strong class="ai-duel-slot-name" id="ai-duel-name-white">Magnus Carlsen</strong>
+                            <span class="ai-duel-slot-meta" id="ai-duel-meta-white">2882 · GOAT</span>
+                        </button>
+                        <div class="ai-duel-vs-col">
+                            <span class="ai-duel-vs-badge">VS</span>
+                            <button type="button" id="ai-duel-swap-btn" class="ai-duel-icon-btn" title="Inverser Blancs et Noirs" aria-label="Inverser Blancs et Noirs"><i class="fas fa-right-left"></i></button>
+                            <button type="button" id="ai-duel-random-btn" class="ai-duel-icon-btn" title="Duel aléatoire" aria-label="Choisir deux bots au hasard"><i class="fas fa-dice"></i></button>
+                        </div>
+                        <button type="button" id="ai-duel-slot-black" class="ai-duel-slot" data-side="black" aria-pressed="false">
+                            <span class="ai-duel-side-tag is-black">Noirs</span>
+                            <span class="ai-duel-slot-avatar" id="ai-duel-avatar-black"></span>
+                            <strong class="ai-duel-slot-name" id="ai-duel-name-black">Hikaru Nakamura</strong>
+                            <span class="ai-duel-slot-meta" id="ai-duel-meta-black">2840 · Blitz King</span>
+                        </button>
+                    </div>
 
-                    <h3 style="margin-top:10px;">Niveau Noirs</h3>
-                    <input type="range" id="ai-black-slider" min="1" max="10" value="5" class="slider" aria-label="Niveau de l’IA Noirs">
-                    <div class="difficulty-label"><span id="ai-black-name">Intermédiaire · ~1150 Elo</span></div>
+                    <div class="bot-tier-tabs ai-duel-tier-tabs" id="ai-duel-tier-tabs" role="tablist" aria-label="Filtrer les bots du duel">
+                        <button type="button" class="bot-tier-tab active" data-tier="all">Tous</button>
+                        <button type="button" class="bot-tier-tab" data-tier="beginner">Débutant</button>
+                        <button type="button" class="bot-tier-tab" data-tier="intermediate">Intermédiaire</button>
+                        <button type="button" class="bot-tier-tab" data-tier="advanced">Avancé</button>
+                        <button type="button" class="bot-tier-tab" data-tier="master">Maître</button>
+                        <button type="button" class="bot-tier-tab" data-tier="pro">Champions</button>
+                        <button type="button" class="bot-tier-tab" data-tier="special">Spéciaux</button>
+                        <button type="button" class="bot-tier-tab" data-tier="custom">Custom</button>
+                    </div>
+
+                    <div id="ai-duel-bot-grid" class="bot-selector bot-grid-scroll ai-duel-grid" aria-label="Sélectionner un bot pour l’arène"></div>
+
+                    <button type="button" id="ai-duel-open-custom-btn" class="btn secondary-btn custom-bot-add-btn">
+                        <i class="fas fa-user-plus"></i> Créer / Cloner un bot custom
+                    </button>
+
+                    <div id="ai-white-level-wrap" class="ai-duel-level-wrap hidden">
+                        <h3 style="margin-top:8px;">Niveau Stockfish (Blancs)</h3>
+                        <input type="range" id="ai-white-slider" min="1" max="10" value="5" class="slider" aria-label="Niveau de l’IA Blancs">
+                        <div class="difficulty-label"><span id="ai-white-name">Intermédiaire · ~1150 Elo</span></div>
+                    </div>
+                    <div id="ai-black-level-wrap" class="ai-duel-level-wrap hidden">
+                        <h3 style="margin-top:8px;">Niveau Stockfish (Noirs)</h3>
+                        <input type="range" id="ai-black-slider" min="1" max="10" value="5" class="slider" aria-label="Niveau de l’IA Noirs">
+                        <div class="difficulty-label"><span id="ai-black-name">Intermédiaire · ~1150 Elo</span></div>
+                    </div>
+
+                    <div class="ai-duel-speed-row" id="ai-duel-speed" role="group" aria-label="Vitesse de la partie">
+                        <span class="ai-duel-speed-label">Vitesse</span>
+                        <div class="ai-duel-speed-btns">
+                            <button type="button" class="ai-duel-speed-btn" data-speed="slow">Lent</button>
+                            <button type="button" class="ai-duel-speed-btn active" data-speed="normal">Normal</button>
+                            <button type="button" class="ai-duel-speed-btn" data-speed="fast">Rapide</button>
+                            <button type="button" class="ai-duel-speed-btn" data-speed="turbo">Turbo</button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="menu-sticky-footer">
