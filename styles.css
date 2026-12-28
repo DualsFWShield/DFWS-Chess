@@ -241,6 +241,7 @@ body {
 .player-rating {
     font-size: 0.8rem;
     color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
 }
 
 .captured-pieces {
@@ -262,6 +263,7 @@ body {
     padding: 6px 10px;
     border-radius: var(--radius-sm);
     font-family: 'Roboto Mono', monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: 1.1rem;
     color: var(--text-primary);
@@ -426,6 +428,7 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     padding-right: 10px;
     min-width: 0;
     flex: 1 1 auto;
+    text-align: left;
 }
 
 .setting-row .setting-label small {
@@ -562,6 +565,7 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     color: var(--text-muted);
     text-align: right;
     background: rgba(0, 0, 0, 0.1);
+    font-variant-numeric: tabular-nums;
 }
 
 .move-ply {
@@ -989,7 +993,8 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
     align-items: center;
     gap: 12px;
     padding: 12px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    text-align: left;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .setting-row:last-child {
@@ -999,6 +1004,11 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 .setting-row span {
     color: var(--text-primary);
     font-weight: 500;
+    text-align: left;
+}
+
+.setting-row small {
+    text-align: left;
 }
 
 /* Toggle Switch */
@@ -1685,8 +1695,8 @@ body.table-mode.table-turn-top #promotion-modal .modal-card {
 }
 
 .color-choice input:checked + span {
-    border-color: var(--accent-blue);
-    background: rgba(74, 158, 255, 0.13);
+    border-color: var(--cc-green, #81b64c);
+    background: var(--cc-green-soft, rgba(129, 182, 76, 0.16));
     color: var(--text-primary);
 }
 

@@ -440,15 +440,17 @@
                     <div class="difficulty-label"><span id="ai-black-name">Intermédiaire · ~1150 Elo</span></div>
                 </div>
 
-                <button id="start-game-btn" class="btn-large primary-btn">
-                    <i class="fas fa-play"></i> Jouer
-                </button>
+                <div class="menu-sticky-footer">
+                    <button id="start-game-btn" class="btn-large primary-btn">
+                        <i class="fas fa-play"></i> Jouer
+                    </button>
 
-                <div class="menu-footer">
-                    <a href="review.html" id="analysis-mode-btn" class="btn secondary-btn"
-                        style="width: 100%; text-align: center; text-decoration: none;">
-                        <i class="fas fa-search"></i> Plateau d'analyse
-                    </a>
+                    <div class="menu-footer">
+                        <a href="review.html" id="analysis-mode-btn" class="btn secondary-btn"
+                            style="width: 100%; text-align: center; text-decoration: none;">
+                            <i class="fas fa-search"></i> Plateau d'analyse
+                        </a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -738,7 +740,7 @@
             </div>
             <div id="bot-dna-header" class="bot-dna-header"></div>
             <div id="bot-dna-pillars" class="cb-pillars-grid"></div>
-            <input type="search" id="bot-dna-search" class="text-input" placeholder="Rechercher un indicateur (ex: blunder, dame, mat, roque...)" aria-label="Rechercher un indicateur ADN">
+            <input type="search" id="bot-dna-search" class="text-input" placeholder="Rechercher (ex : blunder, dame)" aria-label="Rechercher un indicateur ADN">
             <div id="bot-dna-cats" class="bot-dna-cats" role="tablist"></div>
             <div id="bot-dna-grid" class="bot-dna-grid"></div>
         </div>
@@ -758,6 +760,66 @@
     </script>
     <script src="scripts.js" type="module"></script>
     <script src="dfws-bridge.js" type="module"></script>
+    <script>
+        (function () {
+            let syncing = false;
+            let lastLight = null;
+            const syncThemeBtn = (isLight) => {
+                const btn = document.getElementById('theme-toggle');
+                const ico = btn ? btn.querySelector('i') : null;
+                if (ico) ico.className = isLight ? 'fas fa-sun' : 'fas fa-moon';
+            };
+            const persistTheme = (isLight) => {
+                const t = isLight ? 'light' : 'dark';
+                try {
+                    localStorage.setItem('theme', t);
+                    localStorage.setItem('chess-theme', t);
+                    const key = 'dfws_theme_v1_dfwchess';
+                    const cur = JSON.parse(localStorage.getItem(key) || '{}');
+                    cur.preset = isLight ? 'light' : 'forest';
+                    cur.scheme = t;
+                    localStorage.setItem(key, JSON.stringify(cur));
+                } catch (_) { /* ignore */ }
+            };
+            const syncAll = (persist) => {
+                if (syncing) return;
+                syncing = true;
+                try {
+                    const isLight = document.body.classList.contains('light-theme');
+                    if (isLight) document.documentElement.setAttribute('data-dfws-scheme', 'light');
+                    else document.documentElement.removeAttribute('data-dfws-scheme');
+                    syncThemeBtn(isLight);
+                    if (persist && isLight !== lastLight) persistTheme(isLight);
+                    lastLight = isLight;
+                } finally {
+                    syncing = false;
+                }
+            };
+            const applySaved = () => {
+                try {
+                    const dfws = JSON.parse(localStorage.getItem('dfws_theme_v1_dfwchess') || '{}');
+                    const t = localStorage.getItem('chess-theme') || localStorage.getItem('theme') || (dfws.preset === 'light' || dfws.scheme === 'light' ? 'light' : 'dark');
+                    document.body.classList.toggle('light-theme', t === 'light');
+                } catch (_) { /* ignore */ }
+                syncAll(false);
+            };
+            document.addEventListener('DOMContentLoaded', () => {
+                applySaved();
+                setTimeout(applySaved, 0);
+                // Observe body class changes regardless of stopPropagation or dfws-bridge handling
+                new MutationObserver(() => syncAll(true)).observe(document.body, {
+                    attributes: true,
+                    attributeFilter: ['class']
+                });
+                // Capture-phase fallback on #theme-toggle in case dfws-bridge replaces/handles the click
+                document.addEventListener('click', (e) => {
+                    if (e.target && e.target.closest && e.target.closest('#theme-toggle')) {
+                        setTimeout(() => syncAll(true), 0);
+                    }
+                }, { capture: true });
+            });
+        })();
+    </script>
 </body>
 
 </html>

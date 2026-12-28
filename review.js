@@ -4,6 +4,17 @@ import { Chess } from './chess.js';
 import { buildArrowPolygonPoints } from './arrow-geometry.js';
 import { evaluatePosition } from './evalEngine.js';
 import { createFiveColorEvalBar } from './evalBar.js';
+import {
+    parseUciInfoLine,
+    getTerminalPositionEval,
+    parseWhiteEval,
+    evalToMoverCentipawns,
+    cpToWinPercent,
+    countOpeningBookPlies,
+    classifyReviewedMove,
+    calculateGameAccuracy,
+    estimateGameRating
+} from './review-engine.js';
 
 let reviewEvalBarController = null;
 
@@ -77,6 +88,9 @@ let stockfishQueue = [];
 let currentAnalysisJob = null;
 let isProcessingQueue = false;
 let analysisComplete = false; // Flag to track if all analysis passes are done
+let analysisRunId = 0; // Monotonic run ID to ignore stale Stockfish output
+let awaitingStopReady = false;
+let openingBookPlies = 0;
 
 // Accuracy Chart
 let accuracyChart = null;
@@ -863,7 +877,8 @@ function analyzeCurrentPosition() {
         fen: analysisEntry.fen_after,
         depth: DEPTH_PASS_1,
         purpose: 'eval_position',
-        isPass1: true
+        isPass1: true,
+        runId: analysisRunId
     });
 
     if (!isProcessingQueue) {
@@ -919,33 +934,44 @@ function buildMoveListUI() {
         if (move.color === 'w') {
             currentLi = document.createElement('li');
             currentLi.dataset.moveIndex = i;
-            const numSpan = `<span class="move-number">${moveNumber}.</span>`;
+            currentLi.dataset.moveIndexWhite = i;
+            const numSpan = document.createElement('span');
+            numSpan.className = 'move-number';
+            numSpan.textContent = `${moveNumber}.`;
             const whiteSpan = document.createElement('span');
             whiteSpan.className = 'move-white';
             whiteSpan.textContent = move.san;
-            whiteSpan.addEventListener('click', () => goToMove(i)); // Navigate to the specific move
-            const classificationSpan = `<span class="move-classification white-class" title=""></span>`;
-            currentLi.innerHTML = numSpan;
+            whiteSpan.addEventListener('click', (e) => {
+                e.stopPropagation();
+                goToMove(i);
+            });
+            const classificationSpan = document.createElement('span');
+            classificationSpan.className = 'move-classification white-class';
+            classificationSpan.title = '';
+            currentLi.appendChild(numSpan);
             currentLi.appendChild(whiteSpan);
-            currentLi.innerHTML += classificationSpan;
+            currentLi.appendChild(classificationSpan);
+            currentLi.addEventListener('click', () => goToMove(i));
             moveListEl.appendChild(currentLi);
         } else {
             if (currentLi) {
+                currentLi.dataset.moveIndexBlack = i;
                 const blackSpan = document.createElement('span');
                 blackSpan.className = 'move-black';
                 blackSpan.textContent = move.san;
-                blackSpan.addEventListener('click', () => goToMove(i)); // Navigate to the specific move
-                const classificationSpan = `<span class="move-classification black-class" title=""></span>`;
+                blackSpan.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    goToMove(i);
+                });
+                const classificationSpan = document.createElement('span');
+                classificationSpan.className = 'move-classification black-class';
+                classificationSpan.title = '';
                 currentLi.appendChild(blackSpan);
-                currentLi.innerHTML += classificationSpan;
+                currentLi.appendChild(classificationSpan);
             } else {
                 console.warn(`No parent <li> for black move at index ${i}`);
             }
             moveNumber++;
-        }
-
-        if (currentLi) {
-            currentLi.addEventListener('click', () => goToMove(i)); // Ensure the entire row is clickable
         }
     }
 }
@@ -1117,23 +1143,22 @@ function updateAnalysisDisplayForCurrentMove() {
 
     let scoreText = "0.0";
     let whitePerc = 50;
-    const turn = reviewGame.turn();
 
     if (evalToShow !== null) {
-        if (typeof evalToShow === 'number') {
-            scoreText = (evalToShow > 0 ? '+' : '') + evalToShow.toFixed(2);
-            const advantage = Math.max(-8, Math.min(8, evalToShow));
+        const parsedEval = parseWhiteEval(evalToShow);
+        if (parsedEval.valid && parsedEval.isMate) {
+            if (parsedEval.mateMoves === 0) {
+                scoreText = parsedEval.winner === 'w' ? '1-0' : '0-1';
+            } else {
+                scoreText = parsedEval.winner === 'w' ? `#${parsedEval.mateMoves}` : `#-${parsedEval.mateMoves}`;
+            }
+            whitePerc = parsedEval.winner === 'w' ? 100 : 0;
+        } else if (parsedEval.valid) {
+            const val = parsedEval.whitePawns;
+            scoreText = (val > 0 ? '+' : '') + val.toFixed(2);
+            const advantage = Math.max(-8, Math.min(8, val));
             whitePerc = 50 + (advantage * 6);
             whitePerc = Math.max(2, Math.min(98, whitePerc));
-        } else if (typeof evalToShow === 'string' && evalToShow.startsWith('M')) {
-            const mateIn = parseInt(evalToShow.substring(1));
-            if ((turn === 'w' && mateIn > 0) || (turn === 'b' && mateIn < 0)) {
-                scoreText = `#${Math.abs(mateIn)}`;
-                whitePerc = (turn === 'w') ? 100 : 0;
-            } else {
-                scoreText = `#-${Math.abs(mateIn)}`;
-                whitePerc = (turn === 'w') ? 0 : 100;
-            }
         }
     } else if (analysisResult.pass1_complete || analysisResult.pass2_complete) {
         scoreText = "Calcul...";
@@ -1269,66 +1294,77 @@ function goToMove(index) {
  * 2. Accuracy% = 103.1668 * exp(-0.04354 * (winPercentBefore - winPercentAfter)) - 3.1669
  */
 
-// Convertit une évaluation (cp ou mate) en centipawns (du point de vue du joueur)
+// Convertit une évaluation (stockée point de vue Blancs) en centipawns (du point de vue de `color`)
 function evalToCentipawns(evalVal, color) {
-    if (typeof evalVal === "string" && evalVal.startsWith("M")) {
-        // Mate: très grand cp, signe selon camp
-        const mateVal = parseInt(evalVal.substring(1));
-        if ((color === 'w' && mateVal > 0) || (color === 'b' && mateVal < 0)) {
-            return 10000;
-        }
-        return -10000;
-    }
-    if (typeof evalVal === "number") {
-        return Math.round(evalVal * 100);
-    }
-    return 0;
+    return evalToMoverCentipawns(evalVal, color);
 }
 
 // Lichess Win% formula
 function centipawnsToWinPercent(cp) {
-    // Clamp cp to [-10000, 10000] for stability
-    cp = Math.max(-10000, Math.min(10000, cp));
-    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+    return cpToWinPercent(cp);
 }
 
-// Calcule la précision d'un coup selon la formule Lichess
+function buildAccuracyEntries() {
+    return fullGameHistory.map((move, i) => {
+        const analysisBefore = moveAnalysisData[i];
+        const analysisAfter = moveAnalysisData[i + 1];
+        const whiteBeforeCp = evalToMoverCentipawns(analysisBefore?.eval_before, 'w');
+        const whiteAfterCp = evalToMoverCentipawns(analysisAfter?.eval_before, 'w');
+        let moveAccuracy = (typeof analysisAfter?.moveAccuracy === 'number')
+            ? analysisAfter.moveAccuracy
+            : null;
+        if (moveAccuracy === null && analysisBefore?.eval_before !== null && analysisAfter?.eval_before !== null &&
+            analysisBefore?.eval_before !== undefined && analysisAfter?.eval_before !== undefined) {
+            const res = classifyReviewedMove({
+                moveIndex: i,
+                playedMove: move,
+                evalBefore: analysisBefore.eval_before,
+                evalAfter: analysisAfter.eval_before,
+                bestMoveBefore: analysisBefore.best_move_before,
+                secondEvalBefore: analysisBefore.second_eval_before,
+                isBookMove: i < openingBookPlies
+            });
+            moveAccuracy = res.moveAccuracy;
+        }
+        return {
+            color: move.color,
+            whiteWinPctBefore: cpToWinPercent(whiteBeforeCp),
+            whiteWinPctAfter: cpToWinPercent(whiteAfterCp),
+            moveAccuracy,
+            isBookMove: i < openingBookPlies
+        };
+    });
+}
+
+// Calcule la précision d'un coup selon le modèle Lichess corrigé (avec garde-fou sur gaffes en position décidée)
 function calculateSingleMoveAccuracy_Lichess(moveIndex) {
-    // On a besoin de l'analyse AVANT et APRES le coup
     if (moveIndex < 0 || moveIndex >= fullGameHistory.length) return null;
     const analysisBefore = moveAnalysisData[moveIndex];
     const analysisAfter = moveAnalysisData[moveIndex + 1];
     if (!analysisBefore || !analysisAfter) return null;
-
-    const move = fullGameHistory[moveIndex];
-    const color = move.color;
-
-    // Eval avant/après (du point de vue du joueur)
-    const cpBefore = evalToCentipawns(analysisBefore.eval_before, color);
-    const cpAfter = evalToCentipawns(analysisAfter.eval_before, color);
-
-    const winPercentBefore = centipawnsToWinPercent(cpBefore);
-    const winPercentAfter = centipawnsToWinPercent(cpAfter);
-
-    // Accuracy% = 103.1668 * exp(-0.04354 * (winPercentBefore - winPercentAfter)) - 3.1669
-    const diff = winPercentBefore - winPercentAfter;
-    const accuracy = 103.1668 * Math.exp(-0.04354 * diff) - 3.1669;
-    return Math.max(0, Math.min(100, accuracy));
+    if (typeof analysisAfter.moveAccuracy === 'number' && Number.isFinite(analysisAfter.moveAccuracy)) {
+        return analysisAfter.moveAccuracy;
+    }
+    if (analysisBefore.eval_before === null || analysisAfter.eval_before === null ||
+        analysisBefore.eval_before === undefined || analysisAfter.eval_before === undefined) {
+        return null;
+    }
+    const res = classifyReviewedMove({
+        moveIndex,
+        playedMove: fullGameHistory[moveIndex],
+        evalBefore: analysisBefore.eval_before,
+        evalAfter: analysisAfter.eval_before,
+        bestMoveBefore: analysisBefore.best_move_before,
+        secondEvalBefore: analysisBefore.second_eval_before,
+        isBookMove: moveIndex < openingBookPlies
+    });
+    return res.moveAccuracy;
 }
 
-// Moyenne d'accuracy pour un camp (Lichess)
+// Précision globale pondérée par volatilité + moyenne harmonique (style Lichess/Chess.com)
 function calculateAverageAccuracy_Lichess(color) {
-    let total = 0, count = 0;
-    for (let i = 0; i < fullGameHistory.length; i++) {
-        const move = fullGameHistory[i];
-        if (move.color !== color) continue;
-        const acc = calculateSingleMoveAccuracy_Lichess(i);
-        if (acc !== null && !isNaN(acc)) {
-            total += acc;
-            count++;
-        }
-    }
-    return count > 0 ? (total / count) : null;
+    const entries = buildAccuracyEntries();
+    return calculateGameAccuracy(entries, color);
 }
 
 // --- Met à jour le graphique et les stats de précision ---
@@ -1377,15 +1413,13 @@ function updateAccuracyChartAndStats() {
 }
 
 function evalToWhitePawns(evalVal) {
-    if (typeof evalVal === 'string' && evalVal.startsWith('M')) {
-        const mateIn = Math.abs(parseInt(evalVal.substring(1), 10)) || 1;
-        const sign = evalVal.startsWith('M-') ? -1 : 1;
-        return sign * Math.max(4, 9 - Math.min(8, mateIn) * 0.5);
+    const parsed = parseWhiteEval(evalVal);
+    if (!parsed.valid) return null;
+    if (parsed.isMate) {
+        const sign = parsed.winner === 'b' ? -1 : 1;
+        return sign * Math.max(4, 9 - Math.min(8, parsed.mateMoves) * 0.5);
     }
-    if (typeof evalVal === 'number' && isFinite(evalVal)) {
-        return Math.max(-8, Math.min(8, evalVal));
-    }
-    return null;
+    return Math.max(-8, Math.min(8, parsed.whitePawns));
 }
 
 const DOT_CLASSIFICATIONS = new Set(['Brillant', 'Très bon', 'Tricky', 'Imprécision', 'Erreur', 'Manqué', 'Gaffe']);
@@ -1423,19 +1457,8 @@ function updateEvalChart() {
     evalChart.update();
 }
 
-function estimateEloFromAccuracy(acc) {
-    if (acc === null || acc === undefined || !isFinite(acc)) return null;
-    const table = [[0, 250], [20, 300], [30, 400], [40, 600], [50, 850], [60, 1100], [70, 1350], [80, 1700], [90, 2250], [100, 3000]];
-    const v = Math.max(0, Math.min(100, acc));
-    for (let i = 0; i < table.length - 1; i++) {
-        const [x0, y0] = table[i];
-        const [x1, y1] = table[i + 1];
-        if (v >= x0 && v <= x1) {
-            const t = (v - x0) / (x1 - x0);
-            return Math.round((y0 + (y1 - y0) * t) / 10) * 10;
-        }
-    }
-    return 3000;
+function estimateEloFromAccuracy(acc, stats = null) {
+    return estimateGameRating(acc, stats);
 }
 
 function getPgnHeaderCI(name) {
@@ -1501,18 +1524,27 @@ function getOpeningInfo() {
 }
 
 function updateSummaryExtraStats() {
-    const hasAnalyzed = (color) => {
+    const collectStats = (color) => {
+        let totalMoves = 0;
+        let blunders = 0;
+        let missed = 0;
+        let hasAnalyzed = false;
         for (let i = 0; i < fullGameHistory.length; i++) {
             if (fullGameHistory[i].color !== color) continue;
+            totalMoves++;
             const entry = moveAnalysisData[i + 1];
-            if (entry && entry.cpl !== null && entry.cpl !== undefined) return true;
+            if (entry && entry.cpl !== null && entry.cpl !== undefined) hasAnalyzed = true;
+            if (entry?.classification === 'Gaffe') blunders++;
+            if (entry?.classification === 'Manqué') missed++;
         }
-        return false;
+        return { hasAnalyzed, totalMoves, blunders, missed };
     };
+    const whiteStats = collectStats('w');
+    const blackStats = collectStats('b');
     const avgWhite = calculateAverageAccuracy_Lichess('w');
     const avgBlack = calculateAverageAccuracy_Lichess('b');
-    const estWhite = hasAnalyzed('w') ? estimateEloFromAccuracy(avgWhite) : null;
-    const estBlack = hasAnalyzed('b') ? estimateEloFromAccuracy(avgBlack) : null;
+    const estWhite = whiteStats.hasAnalyzed ? estimateEloFromAccuracy(avgWhite, whiteStats) : null;
+    const estBlack = blackStats.hasAnalyzed ? estimateEloFromAccuracy(avgBlack, blackStats) : null;
     const eloWhiteEl = document.getElementById('cc-est-elo-white');
     const eloBlackEl = document.getElementById('cc-est-elo-black');
     if (eloWhiteEl) eloWhiteEl.textContent = estWhite !== null ? String(estWhite) : '—';
@@ -1937,477 +1969,95 @@ function analyzeTacticalPressure(fen, attackerColor) {
     return info;
 }
 
-// --- Move Classification ---
+// --- Move Classification (delegated to pure review-engine.js) ---
 function classifyMove(moveIndex) {
     if (moveIndex < 0 || moveIndex >= fullGameHistory.length) return;
 
-    const dataIndexBefore = moveIndex;
-    const dataIndexAfter = moveIndex + 1;
-
-    const analysisBefore = moveAnalysisData[dataIndexBefore];
-    const analysisAfter = moveAnalysisData[dataIndexAfter];
+    const analysisBefore = moveAnalysisData[moveIndex];
+    const analysisAfter = moveAnalysisData[moveIndex + 1];
     const playedMove = fullGameHistory[moveIndex];
+    if (!analysisBefore || !analysisAfter || !playedMove) return;
 
-    // --- Theoretical Moves: Only for very first move for each side ---
-    const THEORETICAL_UCI_MOVES = new Set([
-        "e2e4", "d2d4", "c2c4", "g2g3", "b2b3", "f2f4", "b2b4", "g2g4", "a2a3", "h2h4", "a2a4", "e2e3", "d2d3", "f2f3",
-        "e7e5", "d7d5", "c7c5", "g7g6", "b7b6", "f7f5", "b7b5", "g7g5", "a7a6", "h7h5", "a7a5", "e7e6", "d7d6", "f7f6"
-    ]);
-    const playedMoveUCI = (playedMove.from + playedMove.to + (playedMove.promotion || '')).toLowerCase();
+    const fenBefore = analysisBefore.fen_after;
+    const fenAfter = analysisAfter.fen_after;
+    const isBookMove = moveIndex < openingBookPlies;
 
-    // Only classify as "Théorique" if it's the very first move for White or Black
-    const isWhite = playedMove.color === 'w';
-    const isBlack = playedMove.color === 'b';
-    const isFirstWhite = isWhite && moveIndex === 0;
-    const isFirstBlack = isBlack && moveIndex === 1;
-
-    if ((isFirstWhite || isFirstBlack) && THEORETICAL_UCI_MOVES.has(playedMoveUCI)) {
-        if (moveAnalysisData[dataIndexAfter]) {
-            moveAnalysisData[dataIndexAfter].classification = "Théorique";
-            updateMoveListClassification(moveIndex, "Théorique");
-        }
-        return;
-    }
-
-    // --- Expected Points Model (Chess.com V2) ---
-    function evalToEP(evalVal) {
-        if (typeof evalVal === "string" && evalVal.startsWith("M")) {
-            const mateVal = parseInt(evalVal.substring(1));
-            return mateVal > 0 ? 1.0 : 0.0;
-        }
-        if (typeof evalVal === "number") {
-            const x = Math.max(-10, Math.min(10, evalVal));
-            return 0.5 + 0.5 * Math.tanh(x / 4.0);
-        }
-        return 0.5;
-    }
-
-    const evalBeforeMove = analysisBefore?.eval_before;
-    const evalAfterPlayed = analysisAfter?.eval_before;
-
-    if (evalBeforeMove === null || evalAfterPlayed === null) {
-        if (moveAnalysisData[dataIndexAfter]) {
-            moveAnalysisData[dataIndexAfter].classification = null;
-            moveAnalysisData[dataIndexAfter].cpl = null;
-        }
-        updateMoveListClassification(moveIndex, null);
-        return;
-    }
-
-    const epBefore = evalToEP(evalBeforeMove);
-    const epAfter = evalToEP(evalAfterPlayed);
-
-    // Store CPL for accuracy chart
-    function evalToCp(evalVal, color) {
-        if (typeof evalVal === "string" && evalVal.startsWith("M")) {
-            const mateVal = parseInt(evalVal.substring(1));
-            return mateVal > 0 ? 10000 : -10000;
-        }
-        if (typeof evalVal === "number") {
-            return Math.round(evalVal * 100);
-        }
-        return 0;
-    }
-    const color = playedMove.color;
-    const cpBefore = evalToCp(evalBeforeMove, color);
-    const cpAfter = evalToCp(evalAfterPlayed, color);
-    const cpl = (cpBefore - cpAfter) * ((color === 'w') ? 1 : -1);
-    if (moveAnalysisData[dataIndexAfter]) {
-        moveAnalysisData[dataIndexAfter].cpl = cpl;
-    }
-
-    // --- Standard Chess.com V2 Table ---
-    let classification = null;
-    const epLost = epBefore - epAfter;
-    if (Math.abs(epLost) < 1e-6) {
-        classification = "Meilleur";
-    } else if (epLost <= 0.02) {
-        classification = "Excellent";
-    } else if (epLost <= 0.05) {
-        classification = "Bon";
-    } else if (epLost <= 0.10) {
-        classification = "Imprécision";
-    } else if (epLost <= 0.20) {
-        classification = "Erreur";
-    } else {
-        classification = "Gaffe";
-    }
-
-    // --- Special Classifications (Miss, Great, Brilliant) ---
-    if (epBefore >= 0.90 && epAfter < 0.90 && (classification === "Erreur" || classification === "Gaffe")) {
-        classification = "Manqué";
-    }
-    if (
-        (classification === "Meilleur" || classification === "Excellent" || classification === "Bon") &&
-        (
-            (epBefore <= 0.10 && epAfter >= 0.40) ||
-            (epBefore >= 0.40 && epBefore <= 0.60 && epAfter >= 0.90)
-        )
-    ) {
-        classification = "Très bon";
-    }
-    if (classification === "Meilleur" || classification === "Très bon") {
-        const isCapture = playedMove.captured && playedMove.captured.toLowerCase() !== 'p';
-        const isSacrifice = isCapture && playedMove.piece && playedMove.piece.toLowerCase() !== 'p';
-        const bestMoveBefore = analysisBefore?.best_move_before;
-        const isBest = bestMoveBefore && playedMoveUCI === bestMoveBefore.toLowerCase();
-        const notWinningBefore = epBefore < 0.90;
-        const notMateBefore = !(typeof evalBeforeMove === "string" && evalBeforeMove.startsWith("M"));
-        const notLosingAfter = epAfter > 0.10;
-        if (isSacrifice && isBest && notWinningBefore && notMateBefore && notLosingAfter) {
-            classification = "Brillant";
-        }
-    }
-
-    // --- Piece Activity & Missed Opportunity Heuristics ---
-    // 1. If a minor/major piece is developed from its initial square to a more active square, and not blundering, prefer "Bon" or "Excellent"
-    // 2. If a move allows the opponent to chase away a piece (e.g., bishop on g5, and black can play h6/g5), and the player does not prevent it, mark as "Imprécision"
-    // 3. If a pawn move (like g6) does not challenge an advanced enemy piece (like Bg5), and allows it to stay, penalize
-
-    // Helper: Detect if a piece is developed from its initial square
-    function isPieceDeveloped(move) {
-        if (!move || !move.piece) return false;
-        const piece = move.piece.toLowerCase();
-        const from = move.from;
-        if (piece === 'b') {
-            // White bishops: c1/f1; Black bishops: c8/f8
-            if ((move.color === 'w' && (from === 'c1' || from === 'f1')) ||
-                (move.color === 'b' && (from === 'c8' || from === 'f8'))) {
-                return true;
-            }
-        }
-        if (piece === 'n') {
-            // White knights: b1/g1; Black knights: b8/g8
-            if ((move.color === 'w' && (from === 'b1' || from === 'g1')) ||
-                (move.color === 'b' && (from === 'b8' || from === 'g8'))) {
-                return true;
-            }
-        }
-        if (piece === 'r') {
-            // White rooks: a1/h1; Black rooks: a8/h8
-            if ((move.color === 'w' && (from === 'a1' || from === 'h1')) ||
-                (move.color === 'b' && (from === 'a8' || from === 'h8'))) {
-                return true;
-            }
-        }
-        if (piece === 'q') {
-            // White queen: d1; Black queen: d8
-            if ((move.color === 'w' && from === 'd1') || (move.color === 'b' && from === 'd8')) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Helper: Detect if a move is a pawn move that could have challenged an enemy piece (e.g., g6 vs Bg5)
-    function missedOpportunityToChasePiece(move, analysisBefore) {
-        if (!move || !analysisBefore) return false;
-        // Only for pawn moves
-        if (move.piece.toLowerCase() !== 'p') return false;
-        // Only for g6, h6, b6, a6, f6, e6, d6, c6 (for black), or g3, h3, b3, a3, f3, e3, d3, c3 (for white)
-        const to = move.to;
-        const squares = ['g6', 'h6', 'b6', 'a6', 'f6', 'e6', 'd6', 'c6', 'g3', 'h3', 'b3', 'a3', 'f3', 'e3', 'd3', 'c3'];
-        if (!squares.includes(to)) return false;
-        // See if there is an enemy bishop or knight on g5/h5/b5/a5/f5/e5/d5/c5 (for black) or g4/h4/b4/a4/f4/e4/d4/c4 (for white)
-        const oppColor = move.color === 'w' ? 'b' : 'w';
-        const board = new Chess(analysisBefore.fen_after).board();
-        const targetRows = move.color === 'w' ? 4 : 5; // row 4 (index 4) for white, 5 for black
-        for (let c = 0; c < 8; c++) {
-            const sq = board[targetRows][c];
-            if (sq && sq.color === oppColor && (sq.type === 'b' || sq.type === 'n')) {
-                // If the pawn move does not attack this piece, it's a missed opportunity
-                // For example, g6 does not attack Bg5, but h6 does
-                // So, if the pawn could have attacked but didn't, it's a miss
-                // We'll check if the pawn could have moved to a square that attacks the piece
-                // For black: if white bishop on g5, black could play h6 or f6 to attack
-                // For white: if black bishop on g4, white could play h3 or f3
-                // We'll just flag as missed opportunity if such a piece exists
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // --- Nouvelle heuristique : Si le coup active une pièce peu active ou permet d'activer une autre pièce (ex : bouger un pion libère un fou), c'est un bon coup ---
-    function activatesPieceOrFreesAnother(move, analysisBefore, analysisAfter) {
-        if (!move || !analysisBefore || !analysisAfter) return false;
-        // 1. Si la pièce bougée était peu active (peu de cases accessibles) et après le coup elle a plus de mobilité
+    let legalMovesCountBefore = undefined;
+    if (fenBefore) {
         try {
-            const before = new Chess(analysisBefore.fen_after);
-            const after = new Chess(analysisAfter.fen_after);
-            // Pour la pièce bougée
-            if (move.piece && move.from && move.to) {
-                // Nombre de coups possibles avant/après pour cette pièce
-                const movesBefore = before.moves({ square: move.from, verbose: true }).length;
-                const movesAfter = after.moves({ square: move.to, verbose: true }).length;
-                if (movesBefore <= 1 && movesAfter >= 3) {
-                    return true;
-                }
+            legalMovesCountBefore = new Chess(fenBefore).moves().length;
+        } catch { /* ignore */ }
+    }
+
+    // Optional Tricky tactical-pressure check (only applied by engine to Bon/Imprécision non-best moves)
+    let tacticalPressure = null;
+    const bestMoveBeforeLower = (analysisBefore.best_move_before || '').toLowerCase();
+    const playedMoveUci = `${playedMove.from || ''}${playedMove.to || ''}${playedMove.promotion || ''}`.toLowerCase();
+    const isBestMove = Boolean(bestMoveBeforeLower && playedMoveUci === bestMoveBeforeLower);
+    if (!isBookMove && !isBestMove && fenAfter) {
+        const pieceType = (playedMove.piece || 'p').toLowerCase();
+        const fromRank = parseInt(playedMove.from[1], 10);
+        const toRank = parseInt(playedMove.to[1], 10);
+        const isRetreat = pieceType !== 'p' && (
+            (playedMove.color === 'w' && toRank < fromRank) ||
+            (playedMove.color === 'b' && toRank > fromRank)
+        );
+        let isSimpleRecapture = false;
+        if (playedMove.captured && moveIndex > 0) {
+            const prevMove = fullGameHistory[moveIndex - 1];
+            if (prevMove && prevMove.to === playedMove.to && prevMove.captured && prevMove.color !== playedMove.color) {
+                isSimpleRecapture = true;
             }
-            // 2. Si une autre pièce alliée (non-pion) ne pouvait pas bouger avant, et peut bouger après (ex : un fou bloqué par un pion)
-            for (let r = 0; r < 8; r++) {
-                for (let c = 0; c < 8; c++) {
-                    const sqAlg = files[c] + (8 - r);
-                    if (sqAlg === move.from || sqAlg === move.to) continue;
-                    const pieceBefore = before.get(sqAlg);
-                    const pieceAfter = after.get(sqAlg);
-                    if (pieceBefore && pieceAfter && pieceBefore.color === move.color && pieceAfter.color === move.color && pieceBefore.type === pieceAfter.type) {
-                        if (['b', 'n', 'r', 'q'].includes(pieceBefore.type)) {
-                            const movesBefore = before.moves({ square: sqAlg, verbose: true }).length;
-                            const movesAfter = after.moves({ square: sqAlg, verbose: true }).length;
-                            if (movesBefore === 0 && movesAfter > 0) {
-                                return true;
+        }
+        if (!isRetreat && !isSimpleRecapture) {
+            try {
+                const trickInfo = analyzeTacticalPressure(fenAfter, playedMove.color);
+                const givesCheck = trickInfo.check || (typeof playedMove.san === 'string' && (playedMove.san.includes('+') || playedMove.san.includes('#')));
+                const createsThreat = trickInfo.mate || trickInfo.fork || trickInfo.winningCapture || givesCheck;
+                let createsUniqueThreat = false;
+                if (createsThreat) {
+                    let bestThreatType = '';
+                    if (analysisBefore.best_move_before && fenBefore) {
+                        try {
+                            const bestSim = new Chess(fenBefore);
+                            const bestObj = bestSim.move(analysisBefore.best_move_before, { sloppy: true });
+                            if (bestObj) {
+                                const bestInfo = analyzeTacticalPressure(bestSim.fen(), playedMove.color);
+                                const bestGivesCheck = bestInfo.check || (typeof bestObj.san === 'string' && (bestObj.san.includes('+') || bestObj.san.includes('#')));
+                                bestThreatType = [bestInfo.mate ? 'mate' : '', bestInfo.fork ? 'fork' : '', bestInfo.winningCapture ? 'capture' : '', bestGivesCheck ? 'check' : ''].filter(Boolean).join(',');
                             }
-                        }
+                        } catch { /* ignore */ }
                     }
+                    const currentThreatType = [trickInfo.mate ? 'mate' : '', trickInfo.fork ? 'fork' : '', trickInfo.winningCapture ? 'capture' : '', givesCheck ? 'check' : ''].filter(Boolean).join(',');
+                    createsUniqueThreat = currentThreatType !== bestThreatType;
                 }
-            }
-        } catch (e) {}
-        return false;
-    }
-
-    // --- Apply Activity/Development Heuristics ---
-    if (
-        (classification === "Gaffe" || classification === "Erreur" || classification === "Imprécision") &&
-        isPieceDeveloped(playedMove) &&
-        !playedMove.captured
-    ) {
-        // If the move develops a piece from its initial square and doesn't lose material, it's at least "Bon"
-        classification = "Bon";
-    }
-
-    if (
-        (classification === "Gaffe" || classification === "Erreur" || classification === "Imprécision") &&
-        activatesPieceOrFreesAnother(playedMove, analysisBefore, analysisAfter) &&
-        !playedMove.captured
-    ) {
-        // Si le coup active une pièce peu active ou libère une autre pièce, c'est au moins "Bon"
-        classification = "Bon";
-    }
-
-    if (
-        (classification === "Théorique" || classification === "Excellent" || classification === "Bon") &&
-        missedOpportunityToChasePiece(playedMove, analysisBefore)
-    ) {
-        // If a pawn move misses the chance to chase away an enemy piece, downgrade to "Imprécision"
-        classification = "Imprécision";
-    }
-
-    // --- Nouvelle règle : Si un coup fait perdre par la suite une autre pièce alors qu'un autre coup pouvait la sauver, ce coup est une erreur ---
-    // On vérifie si, après ce coup, une pièce non-pion du joueur est capturée dans le(s) coup(s) suivant(s), alors qu'un autre coup aurait pu la sauver.
-    // On ne fait cette vérification que si le coup n'est pas déjà une "Erreur" ou "Gaffe".
-    if (classification !== "Erreur" && classification !== "Gaffe") {
-        try {
-            // 1. On regarde la position avant le coup joué
-            const fenBefore = analysisBefore.fen_after;
-            const gameBefore = new Chess(fenBefore);
-            // 2. On liste toutes les pièces non-pion du joueur
-            const myColor = playedMove.color;
-            const myPieces = [];
-            for (let r = 0; r < 8; r++) {
-                for (let c = 0; c < 8; c++) {
-                    const sq = gameBefore.board()[r][c];
-                    if (sq && sq.color === myColor && sq.type !== 'p' && sq.type !== 'k') {
-                        myPieces.push({ type: sq.type, alg: files[c] + (8 - r) });
-                    }
-                }
-            }
-            // 3. On joue le coup joué, puis on simule les 2 prochains coups (adversaire puis joueur)
-            const gameAfter = new Chess(fenBefore);
-            gameAfter.move(playedMove.san, { sloppy: true });
-            // On regarde si une de nos pièces non-pion a disparu après le coup adverse
-            let lostPieceAlg = null;
-            let lostPieceType = null;
-            let pieceLost = false;
-            // Génère tous les coups adverses
-            const oppMoves = gameAfter.moves({ verbose: true });
-            for (const oppMove of oppMoves) {
-                const sim = new Chess(gameAfter.fen());
-                sim.move(oppMove);
-                // Liste les pièces restantes
-                const remaining = [];
-                for (let r = 0; r < 8; r++) {
-                    for (let c = 0; c < 8; c++) {
-                        const sq = sim.board()[r][c];
-                        if (sq && sq.color === myColor && sq.type !== 'p' && sq.type !== 'k') {
-                            remaining.push(files[c] + (8 - r));
-                        }
-                    }
-                }
-                // Si une pièce a disparu
-                for (const p of myPieces) {
-                    if (!remaining.includes(p.alg)) {
-                        lostPieceAlg = p.alg;
-                        lostPieceType = p.type;
-                        pieceLost = true;
-                        break;
-                    }
-                }
-                if (pieceLost) break;
-            }
-            // 4. Si une pièce est perdue, on vérifie si un autre coup aurait pu la sauver
-            if (pieceLost && lostPieceAlg) {
-                // Pour chaque coup légal possible à la place du coup joué
-                const allMoves = gameBefore.moves({ verbose: true });
-                let canSave = false;
-                for (const altMove of allMoves) {
-                    if (altMove.from === playedMove.from && altMove.to === playedMove.to && altMove.promotion === playedMove.promotion) continue;
-                    const sim = new Chess(fenBefore);
-                    sim.move(altMove);
-                    // L'adversaire joue son meilleur coup (on prend le premier)
-                    const oppAltMoves = sim.moves({ verbose: true });
-                    let stillLost = false;
-                    for (const oppAltMove of oppAltMoves) {
-                        const sim2 = new Chess(sim.fen());
-                        sim2.move(oppAltMove);
-                        // La pièce est-elle toujours perdue ?
-                        let found = false;
-                        for (let r = 0; r < 8; r++) {
-                            for (let c = 0; c < 8; c++) {
-                                const sq = sim2.board()[r][c];
-                                if (sq && sq.color === myColor && sq.type === lostPieceType && files[c] + (8 - r) === lostPieceAlg) {
-                                    found = true;
-                                }
-                            }
-                        }
-                        if (!found) {
-                            stillLost = true;
-                            break;
-                        }
-                    }
-                    if (!stillLost) {
-                        canSave = true;
-                        break;
-                    }
-                }
-                if (canSave) {
-                    classification = "Erreur";
-                }
-            }
-        } catch (e) {
-            // Ignore errors in simulation
+                tacticalPressure = { isRetreat, isSimpleRecapture, createsUniqueThreat };
+            } catch { /* ignore */ }
         }
     }
 
-    // --- Ne féliciter que si le coup ne fait pas perdre un avantage SANS compensation ---
-    // Si le coup fait perdre un avantage significatif (epLost > 0.05), on ne félicite pas,
-    // sauf si le coup permet de récupérer un avantage matériel équivalent ou supérieur dans la PV.
-    if (
-        (classification === "Très bon" || classification === "Brillant" || classification === "Excellent" || classification === "Bon")
-        && epLost > 0.05
-    ) {
-        // Vérifie si la PV (ligne principale) permet de récupérer du matériel ou un avantage conséquent
-        let hasCompensation = false;
-        if (analysisAfter?.pv && analysisAfter.pv.length > 1) {
-            // On simule la PV à partir de la position après le coup joué
-            const sim = new Chess(analysisAfter.fen_after);
-            let materialBefore = 0;
-            let materialAfter = 0;
-            // Matériel du joueur après le coup joué (avant PV)
-            for (let r = 0; r < 8; r++) {
-                for (let c = 0; c < 8; c++) {
-                    const sq = sim.board()[r][c];
-                    if (sq && sq.color === playedMove.color) {
-                        switch (sq.type) {
-                            case 'q': materialBefore += 9; break;
-                            case 'r': materialBefore += 5; break;
-                            case 'b': materialBefore += 3; break;
-                            case 'n': materialBefore += 3; break;
-                            case 'p': materialBefore += 1; break;
-                        }
-                    }
-                }
-            }
-            // On joue la PV (jusqu'à 4 demi-coups)
-            let pvMoves = 0;
-            for (const uci of analysisAfter.pv.slice(0, 4)) {
-                const moveObj = sim.move(uci, { sloppy: true });
-                if (!moveObj) break;
-                pvMoves++;
-            }
-            // Matériel du joueur après la PV
-            for (let r = 0; r < 8; r++) {
-                for (let c = 0; c < 8; c++) {
-                    const sq = sim.board()[r][c];
-                    if (sq && sq.color === playedMove.color) {
-                        switch (sq.type) {
-                            case 'q': materialAfter += 9; break;
-                            case 'r': materialAfter += 5; break;
-                            case 'b': materialAfter += 3; break;
-                            case 'n': materialAfter += 3; break;
-                            case 'p': materialAfter += 1; break;
-                        }
-                    }
-                }
-            }
-            // Si le matériel après la PV est au moins égal à avant (ou perte < 2 points), on considère qu'il y a compensation
-            if (materialAfter >= materialBefore - 2) {
-                hasCompensation = true;
-            }
-        }
-        if (!hasCompensation) {
-            if (epLost <= 0.10) {
-                classification = "Imprécision";
-            } else if (epLost <= 0.20) {
-                classification = "Erreur";
-            } else {
-                classification = "Gaffe";
-            }
-        }
-    }
+    const result = classifyReviewedMove({
+        moveIndex,
+        playedMove,
+        evalBefore: analysisBefore.eval_before,
+        evalAfter: analysisAfter.eval_before,
+        bestMoveBefore: analysisBefore.best_move_before,
+        secondEvalBefore: analysisBefore.second_eval_before ?? null,
+        fenBefore,
+        fenAfter,
+        isBookMove,
+        legalMovesCountBefore,
+        tacticalPressure,
+        ChessCtor: Chess
+    });
 
-    // --- Tricky (chess.com): Bon ou Imprécision qui met l'adversaire en difficulté ---
-    const bestMoveBeforeTricky = (analysisBefore?.best_move_before || '').toLowerCase();
-    const isBestMoveTricky = !!bestMoveBeforeTricky && playedMoveUCI === bestMoveBeforeTricky;
-    const pieceTypeTricky = (playedMove.piece || 'p').toLowerCase();
-    const fromRankTricky = parseInt(playedMove.from[1], 10);
-    const toRankTricky = parseInt(playedMove.to[1], 10);
-    const isRetreatTricky = pieceTypeTricky !== 'p' && (
-        (playedMove.color === 'w' && toRankTricky < fromRankTricky) ||
-        (playedMove.color === 'b' && toRankTricky > fromRankTricky)
-    );
-    let isSimpleRecaptureTricky = false;
-    if (playedMove.captured && moveIndex > 0) {
-        const prevMoveTricky = fullGameHistory[moveIndex - 1];
-        if (prevMoveTricky && prevMoveTricky.to === playedMove.to && prevMoveTricky.captured && prevMoveTricky.color !== playedMove.color) {
-            isSimpleRecaptureTricky = true;
-        }
-    }
-    if (
-        (classification === "Bon" || classification === "Imprécision") &&
-        !isBestMoveTricky &&
-        !isRetreatTricky &&
-        !isSimpleRecaptureTricky &&
-        analysisAfter?.fen_after
-    ) {
-        try {
-            const trickInfo = analyzeTacticalPressure(analysisAfter.fen_after, playedMove.color);
-            const givesCheck = trickInfo.check || (typeof playedMove.san === 'string' && (playedMove.san.includes('+') || playedMove.san.includes('#')));
-            const createsThreat = trickInfo.mate || trickInfo.fork || trickInfo.winningCapture || givesCheck;
-            let bestThreatType = '';
-            if (analysisBefore?.best_move_before && analysisBefore?.fen_after) {
-                try {
-                    const bestSim = new Chess(analysisBefore.fen_after);
-                    const bestObj = bestSim.move(analysisBefore.best_move_before, { sloppy: true });
-                    if (bestObj) {
-                        const bestInfo = analyzeTacticalPressure(bestSim.fen(), playedMove.color);
-                        const bestGivesCheck = bestInfo.check || (typeof bestObj.san === 'string' && (bestObj.san.includes('+') || bestObj.san.includes('#')));
-                        bestThreatType = [bestInfo.mate ? 'mate' : '', bestInfo.fork ? 'fork' : '', bestInfo.winningCapture ? 'capture' : '', bestGivesCheck ? 'check' : ''].filter(Boolean).join(',');
-                    }
-                } catch (e) {}
-            }
-            const currentThreatType = [trickInfo.mate ? 'mate' : '', trickInfo.fork ? 'fork' : '', trickInfo.winningCapture ? 'capture' : '', givesCheck ? 'check' : ''].filter(Boolean).join(',');
-            if (createsThreat && currentThreatType !== bestThreatType) {
-                classification = "Tricky";
-            }
-        } catch (e) {}
-    }
+    analysisAfter.classification = result.classification;
+    analysisAfter.cpl = result.cpl;
+    analysisAfter.moveAccuracy = result.moveAccuracy;
+    analysisAfter.epBefore = result.epBefore;
+    analysisAfter.epAfter = result.epAfter;
 
-    if (moveAnalysisData[dataIndexAfter]) {
-        moveAnalysisData[dataIndexAfter].classification = classification;
-    }
-
-    updateMoveListClassification(moveIndex, classification);
+    updateMoveListClassification(moveIndex, result.classification);
 }
 
 // --- Move Commentary (Classification Explanation) ---
@@ -2495,7 +2145,7 @@ function getClassificationExplanation(classification, moveIndex, fullGameHistory
         bestMoveUciBefore: analysisBeforeMove.best_move_before,
         evalBeforePlay: analysisBeforeMove.eval_before,                 // Eval de la position avant le coup du joueur
         evalAfterPlay: analysisAfterMove.eval_before,                   // Eval de la position après le coup du joueur
-        evalIfBestMovePlayed: analysisBeforeMove.eval_after_best_move_if_played, // Eval si le meilleur coup avait été joué
+        evalIfBestMovePlayed: analysisBeforeMove.eval_before,           // Eval si le meilleur coup avait été joué (= eval avant coup)
         bestMoveSan: "",
         classification: classification,
         scoreText: scoreText,
@@ -2598,20 +2248,10 @@ function getClassificationExplanation(classification, moveIndex, fullGameHistory
     }
     
     function calculateEvalDrop(evalBest, evalPlayed, playerColor) {
-        const MATE_SCORE = 1000;
-        function getNumericValue(evaluation, color) {
-            if (typeof evaluation === 'string' && evaluation.startsWith('M')) {
-                let mateIn = parseInt(evaluation.substring(1));
-                if ((color === 'w' && mateIn > 0) || (color === 'b' && mateIn < 0)) {
-                    return MATE_SCORE - Math.abs(mateIn);
-                }
-                return -(MATE_SCORE - Math.abs(mateIn));
-            }
-            return (color === 'w') ? evaluation : -evaluation;
-        }
-        const numericBest = getNumericValue(evalBest, playerColor);
-        const numericPlayed = getNumericValue(evalPlayed, playerColor);
-        return numericBest - numericPlayed;
+        if (evalBest === null || evalBest === undefined || evalPlayed === null || evalPlayed === undefined) return 0;
+        const bestCp = evalToMoverCentipawns(evalBest, playerColor);
+        const playedCp = evalToMoverCentipawns(evalPlayed, playerColor);
+        return (bestCp - playedCp) / 100;
     }
 
     function getPositivePlayPhrase(ctx) {
@@ -2934,6 +2574,9 @@ document.addEventListener('DOMContentLoaded', () => {
 // --- Stockfish Analysis Orchestration ---
 
 function processStockfishQueue() {
+    if (awaitingStopReady) {
+        return;
+    }
     if (stockfishQueue.length === 0) {
         console.log("Stockfish queue empty.");
         isProcessingQueue = false;
@@ -2954,20 +2597,68 @@ function processStockfishQueue() {
         return;
     }
 
+    // Handle terminal positions (checkmate, stalemate, draw) synchronously without calling Stockfish.
+    while (stockfishQueue.length > 0) {
+        const nextJob = stockfishQueue[0];
+        if (nextJob.runId !== analysisRunId) {
+            stockfishQueue.shift();
+            continue;
+        }
+        let terminalEval = null;
+        try {
+            terminalEval = getTerminalPositionEval(new Chess(nextJob.fen));
+        } catch { /* ignore */ }
+        if (terminalEval === null) break;
+
+        stockfishQueue.shift();
+        const analysisIndex = nextJob.analysisDataIndex;
+        const dataEntry = moveAnalysisData[analysisIndex];
+        if (dataEntry) {
+            dataEntry.eval_before = terminalEval;
+            dataEntry.second_eval_before = null;
+            dataEntry.best_move_before = null;
+            dataEntry.pv = null;
+            dataEntry.analysis_depth = 0;
+            if (nextJob.isPass1) dataEntry.pass1_complete = true;
+            else dataEntry.pass2_complete = true;
+
+            const moveIndexToClassify = analysisIndex - 1;
+            if (moveIndexToClassify >= 0) classifyMove(moveIndexToClassify);
+            if (analysisIndex < fullGameHistory.length && moveAnalysisData[analysisIndex + 1]?.pass1_complete) {
+                classifyMove(analysisIndex);
+            }
+            if (currentMoveIndex === moveIndexToClassify || (currentMoveIndex === -1 && analysisIndex === 0)) {
+                updateAnalysisDisplayForCurrentMove();
+                updateBoardOverlays();
+            }
+        }
+    }
+
+    if (stockfishQueue.length === 0) {
+        isProcessingQueue = false;
+        analysisProgressText.textContent = getOverallAnalysisProgress();
+        const allPass1Done = moveAnalysisData.slice(1).every(d => d && d.pass1_complete);
+        if (allPass1Done && !analysisComplete) {
+            analysisComplete = true;
+            updateAccuracyChartAndStats();
+            analysisProgressText.textContent = "Analyse Terminée.";
+        }
+        return;
+    }
+
     isProcessingQueue = true;
     currentAnalysisJob = stockfishQueue.shift();
+    currentAnalysisJob.sideToMove = (currentAnalysisJob.fen.split(' ')[1] === 'b') ? 'b' : 'w';
 
     const totalJobs = moveAnalysisData.length;
     const currentJobNum = totalJobs - stockfishQueue.length;
     const passNum = currentAnalysisJob.isPass1 ? 1 : 2;
     analysisProgressText.textContent = `Analyse (P${passNum}): Position ${currentJobNum}/${totalJobs} (Prof ${currentAnalysisJob.depth})...`;
 
-    console.log(`Requesting analysis: Idx=${currentAnalysisJob.analysisDataIndex}, Depth=${currentAnalysisJob.depth}, Fen=${currentAnalysisJob.fen.substring(0, 20)}...`);
+    console.log(`Requesting analysis: Idx=${currentAnalysisJob.analysisDataIndex}, Turn=${currentAnalysisJob.sideToMove}, Depth=${currentAnalysisJob.depth}`);
 
-    stockfish.postMessage('stop');
-    stockfish.postMessage('ucinewgame');
     stockfish.postMessage(`position fen ${currentAnalysisJob.fen}`);
-    stockfish.postMessage(`go depth ${currentAnalysisJob.depth}`);
+    stockfish.postMessage(`go depth ${currentAnalysisJob.depth} movetime 350`);
 }
 
 function handleStockfishMessage_Review(event) {
@@ -2975,12 +2666,21 @@ function handleStockfishMessage_Review(event) {
 
     if (message === 'uciok') {
         console.log("Review UCI OK");
+        stockfish.postMessage('setoption name Hash value 64');
+        stockfish.postMessage('setoption name MultiPV value 2');
         stockfish.postMessage('isready');
         return;
     }
     if (message === 'readyok') {
         isStockfishReady = true;
         console.log("Review Stockfish ready.");
+        if (awaitingStopReady) {
+            awaitingStopReady = false;
+            if (!isProcessingQueue && stockfishQueue.length > 0) {
+                processStockfishQueue();
+            }
+            return;
+        }
         analysisProgressText.textContent = "Moteur Prêt.";
         if (!isProcessingQueue && stockfishQueue.length > 0) {
             processStockfishQueue();
@@ -2988,54 +2688,59 @@ function handleStockfishMessage_Review(event) {
         return;
     }
 
-    if (!currentAnalysisJob) return;
-
-    let currentEval = null;
-    let currentBestMove = null;
-    let currentPv = null;
+    if (awaitingStopReady || !currentAnalysisJob || currentAnalysisJob.runId !== analysisRunId) return;
 
     if (message.startsWith('info')) {
-        const cpMatch = message.match(/score cp (-?\d+)/);
-        const mateMatch = message.match(/score mate (-?\d+)/);
-        const pvMatch = message.match(/ pv (.+)/);
+        const parsed = parseUciInfoLine(message, currentAnalysisJob.sideToMove);
+        if (!parsed) return;
 
-        if (mateMatch) {
-            currentEval = `M${mateMatch[1]}`;
-        } else if (cpMatch) {
-            currentEval = parseFloat((parseInt(cpMatch[1], 10) / 100.0).toFixed(2));
-        }
+        const dataEntry = moveAnalysisData[currentAnalysisJob.analysisDataIndex];
+        if (!dataEntry) return;
 
-        if (pvMatch) {
-            currentPv = pvMatch[1].split(' ');
-            if (currentPv.length > 0) {
-                currentBestMove = currentPv[0];
+        if (parsed.multipv === 1) {
+            const prevDepth = dataEntry.eval_depth_temp ?? -1;
+            const prevBound = dataEntry.eval_bound_temp ?? true;
+            const shouldUpdate = parsed.depth > prevDepth ||
+                (parsed.depth === prevDepth && (!parsed.isBound || prevBound));
+            if (shouldUpdate) {
+                dataEntry.eval_before_temp = parsed.whiteEval;
+                dataEntry.eval_depth_temp = parsed.depth;
+                dataEntry.eval_bound_temp = parsed.isBound;
+                if (parsed.bestMove) dataEntry.best_move_before_temp = parsed.bestMove;
+                if (parsed.pv) dataEntry.pv_temp = parsed.pv;
+            }
+        } else if (parsed.multipv === 2) {
+            const prevDepth2 = dataEntry.second_eval_depth_temp ?? -1;
+            const prevBound2 = dataEntry.second_eval_bound_temp ?? true;
+            const shouldUpdate2 = parsed.depth > prevDepth2 ||
+                (parsed.depth === prevDepth2 && (!parsed.isBound || prevBound2));
+            if (shouldUpdate2) {
+                dataEntry.second_eval_before_temp = parsed.whiteEval;
+                dataEntry.second_eval_depth_temp = parsed.depth;
+                dataEntry.second_eval_bound_temp = parsed.isBound;
             }
         }
-        const dataEntry = moveAnalysisData[currentAnalysisJob.analysisDataIndex];
-        if (dataEntry) {
-            if (currentEval !== null) dataEntry.eval_before_temp = currentEval;
-            if (currentBestMove !== null) dataEntry.best_move_before_temp = currentBestMove;
-            if (currentPv !== null) dataEntry.pv_temp = currentPv;
-        }
-
-
     } else if (message.startsWith('bestmove')) {
         const finalBestMove = message.split(' ')[1];
         const analysisIndex = currentAnalysisJob.analysisDataIndex;
-
-        console.log(`Analysis complete for index ${analysisIndex} (Depth ${currentAnalysisJob.depth}): Best=${finalBestMove}, Eval=${currentEval ?? 'N/A'}`);
-
         const dataEntry = moveAnalysisData[analysisIndex];
+
         if (dataEntry) {
-            dataEntry.eval_before = dataEntry.eval_before_temp ?? currentEval ?? null;
-            dataEntry.best_move_before = dataEntry.best_move_before_temp ?? finalBestMove;
+            dataEntry.eval_before = dataEntry.eval_before_temp ?? null;
+            dataEntry.second_eval_before = dataEntry.second_eval_before_temp ?? null;
+            dataEntry.best_move_before = dataEntry.best_move_before_temp ?? (finalBestMove && finalBestMove !== '(none)' ? finalBestMove : null);
             dataEntry.pv = dataEntry.pv_temp ?? (finalBestMove && finalBestMove !== '(none)' ? [finalBestMove] : null);
-            dataEntry.analysis_depth = currentAnalysisJob.depth;
+            dataEntry.analysis_depth = dataEntry.eval_depth_temp ?? currentAnalysisJob.depth;
 
             if (currentAnalysisJob.isPass1) dataEntry.pass1_complete = true;
             else dataEntry.pass2_complete = true;
 
             delete dataEntry.eval_before_temp;
+            delete dataEntry.eval_depth_temp;
+            delete dataEntry.eval_bound_temp;
+            delete dataEntry.second_eval_before_temp;
+            delete dataEntry.second_eval_depth_temp;
+            delete dataEntry.second_eval_bound_temp;
             delete dataEntry.best_move_before_temp;
             delete dataEntry.pv_temp;
 
@@ -3043,11 +2748,11 @@ function handleStockfishMessage_Review(event) {
             if (moveIndexToClassify >= 0) {
                 classifyMove(moveIndexToClassify);
             }
+            if (analysisIndex < fullGameHistory.length && moveAnalysisData[analysisIndex + 1]?.pass1_complete) {
+                classifyMove(analysisIndex);
+            }
 
-            if (currentMoveIndex === moveIndexToClassify) {
-                updateAnalysisDisplayForCurrentMove();
-                updateBoardOverlays();
-            } else if (currentMoveIndex === -1 && analysisIndex === 0) {
+            if (currentMoveIndex === moveIndexToClassify || (currentMoveIndex === -1 && analysisIndex === 0)) {
                 updateAnalysisDisplayForCurrentMove();
                 updateBoardOverlays();
             }
@@ -3075,6 +2780,7 @@ function startFullGameAnalysis() {
     console.log("Starting full game analysis...");
     analysisProgressText.textContent = "Préparation de l'analyse...";
     stockfishQueue = [];
+    stockfish.postMessage('ucinewgame');
 
     for (let i = 0; i < moveAnalysisData.length; i++) {
         const analysisEntry = moveAnalysisData[i];
@@ -3084,7 +2790,8 @@ function startFullGameAnalysis() {
                 fen: analysisEntry.fen_after,
                 depth: DEPTH_PASS_1,
                 purpose: 'eval_position',
-                isPass1: true
+                isPass1: true,
+                runId: analysisRunId
             });
         }
     }
@@ -3110,6 +2817,7 @@ function initStockfish_Review() {
         setTimeout(() => {
             stockfish.postMessage('uci');
             stockfish.postMessage('setoption name Hash value 64');
+            stockfish.postMessage('setoption name MultiPV value 2');
         }, 50);
 
         console.log("Review Stockfish worker initializing...");
@@ -3180,12 +2888,13 @@ function loadGameAndPrepareHistory(pgnString = null) {
             moveAnalysisData.push({
                 fen_before: fen_before, fen_after: fen_after,
                 played_move: { san: move.san, uci: move.from + move.to + (move.promotion || '') },
-                eval_before: null, best_move_before: null, pv: null,
+                eval_before: null, second_eval_before: null, best_move_before: null, pv: null,
                 eval_after_played: null, classification: null, analysis_depth: 0,
-                pass1_complete: false, pass2_complete: false, cpl: null
+                pass1_complete: false, pass2_complete: false, cpl: null, moveAccuracy: null
             });
         }
-        console.log(`Prepared history with ${fullGameHistory.length} moves.`);
+        openingBookPlies = countOpeningBookPlies(fullGameHistory.map(m => m.san));
+        console.log(`Prepared history with ${fullGameHistory.length} moves (${openingBookPlies} book plies).`);
 
         if (pgnHeadersDisplayEl) {
             let headerText = '';
@@ -3211,13 +2920,17 @@ function loadGameAndPrepareHistory(pgnString = null) {
 
 function resetAnalysisState() {
     console.log("Resetting analysis state...");
-    if (stockfish) {
+    analysisRunId++;
+    if (stockfish && isProcessingQueue) {
+        awaitingStopReady = true;
         stockfish.postMessage('stop');
+        stockfish.postMessage('isready');
     }
     stockfishQueue = [];
     currentAnalysisJob = null;
     isProcessingQueue = false;
     analysisComplete = false;
+    openingBookPlies = 0;
 
     reviewGame = new Chess();
     fullGameHistory = [];
@@ -3311,9 +3024,12 @@ function setupUI() {
 
 // --- Theme Application ---
 function applyTheme() {
-    const theme = localStorage.getItem('theme') || 'default';
+    const theme = localStorage.getItem('chess-theme') || localStorage.getItem('theme') || 'dark';
     document.body.classList.remove('light-theme', 'dark-theme');
-    document.body.classList.add('review-page', theme);
+    document.body.classList.add('review-page');
+    if (theme === 'light') {
+        document.body.classList.add('light-theme');
+    }
 }
 
 // --- Online Games Import (Lichess & Chess.com) ---
@@ -3594,7 +3310,6 @@ document.addEventListener('DOMContentLoaded', () => {
         clearTimeout(window.resizeTimer);
         window.resizeTimer = setTimeout(setupBoardOverlay, 200); // Recalculate on resize end
     });
-    initAccuracyChart(); // Ensure chart is initialized
 });
 
 console.log("Review page script (Interactive Play Enabled) loaded.");

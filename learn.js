@@ -9,6 +9,8 @@ const lessonFeedbackEl = document.getElementById('lesson-feedback');
 const prevLessonBtn = document.getElementById('prev-lesson');
 const nextLessonBtn = document.getElementById('next-lesson');
 const resetExerciseBtn = document.getElementById('reset-exercise');
+const learnProgressBarEl = document.getElementById('learn-progress-bar');
+const learnProgressTextEl = document.getElementById('learn-progress-text');
 
 // --- Constants and State ---
 const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -290,6 +292,14 @@ function loadLesson(index) {
     lessonTitleEl.textContent = lesson.title || "Titre manquant";
     lessonObjectiveEl.textContent = lesson.objective || "Objectif manquant";
     lessonExplanationEl.textContent = lesson.explanation || "Explication manquante";
+
+    if (learnProgressTextEl) {
+        learnProgressTextEl.textContent = `Leçon ${currentLessonIndex + 1} / ${lessons.length}`;
+    }
+    if (learnProgressBarEl) {
+        const pct = Math.round(((currentLessonIndex + 1) / Math.max(1, lessons.length)) * 100);
+        learnProgressBarEl.style.width = `${pct}%`;
+    }
 
     // Configurer les highlights spécifiques à la leçon
     highlightedSquares = lesson.highlightSquares || { piece: [], target: [], allowed: [] };
@@ -665,6 +675,20 @@ function createBoard_Learn() {
             square.dataset.row = rowIndex; // Stocke la vraie coordonnée (0-7)
             square.dataset.col = colIndex;
             const alg = files[colIndex] + (8 - rowIndex); // Notation algébrique (ex: e4)
+
+            // Coordonnées intégrées dans les cases (alignées sur review/puzzles/index)
+            if (c === 0) {
+                const rankLabel = document.createElement('span');
+                rankLabel.className = 'cc-coord-rank';
+                rankLabel.textContent = String(8 - rowIndex);
+                square.appendChild(rankLabel);
+            }
+            if (r === 7) {
+                const fileLabel = document.createElement('span');
+                fileLabel.className = 'cc-coord-file';
+                fileLabel.textContent = files[colIndex];
+                square.appendChild(fileLabel);
+            }
 
             // --- Ajout de la Pièce ---
             const pieceInfo = boardData[rowIndex]?.[colIndex]; // Peut être null
