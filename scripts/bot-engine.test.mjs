@@ -269,8 +269,8 @@ test('scoreStyleBias strongly distinguishes queen trade acceptance vs refusal an
     );
 });
 
-test('all 31 preset bots (incl. Champions & Special) compile legal opening books, have 132-point DNA, Elo calibration and dialogue', () => {
-    assert.equal(PRESET_BOTS.length, 31);
+test('all 32 preset bots (incl. Champions & Special) compile legal opening books, have 132-point DNA, Elo calibration and dialogue', () => {
+    assert.equal(PRESET_BOTS.length, 32);
     const ids = new Set();
     for (const raw of PRESET_BOTS) {
         assert.ok(!ids.has(raw.id), `duplicate bot id: ${raw.id}`);
@@ -291,7 +291,7 @@ test('all 31 preset bots (incl. Champions & Special) compile legal opening books
     }
     // Verify required Champions & Special bots exist
     for (const requiredId of [
-        'magnus', 'hikaru', 'julien_song', 'mvlagrave', 'firouzja', 'kasparov', 'tal', 'bobby_fischer',
+        'magnus', 'hikaru', 'julien_song', 'mvlagrave', 'firouzja', 'kasparov', 'tal', 'bobby_fischer', 'deepseek',
         'trickyfish', 'brilliantfish', 'stalefish', 'matefish', 'blunderfish', 'checkfish', 'gambifish', 'pacifish'
     ]) {
         assert.ok(ids.has(requiredId), `missing bot id: ${requiredId}`);
@@ -302,6 +302,42 @@ test('all 31 preset bots (incl. Champions & Special) compile legal opening books
     assert.ok(sven.style.queenTradeAcceptance > 0.8);
     assert.ok(nelson.style.queenTradeAcceptance < 0.2);
     assert.ok(nelson.style.earlyQueenSortieRate > 0.8);
+});
+
+test('Deepseek preset is a strengthened permanent fortress bot with a Black repertoire', () => {
+    const deepseek = getPresetBot('deepseek', Chess);
+    assert.equal(deepseek.displayName, 'Deepseek');
+    assert.equal(deepseek.tier, 'advanced');
+    assert.equal(deepseek.rating, 2100);
+    assert.equal(deepseek.badge, 'Forteresse');
+    assert.equal(deepseek.isCustom, false);
+    assert.equal(deepseek.analysisCount, 132);
+    assert.equal(deepseek.style.blunderRate, 0);
+    assert.equal(deepseek.style.queenTradeAcceptance, 1);
+
+    const cfg = getEngineConfigForBot(deepseek);
+    assert.equal(cfg.effectiveElo, 2100);
+    assert.equal(cfg.depth, 10);
+    assert.equal(cfg.blunderChance, 0);
+    assert.ok(cfg.skillLevel >= 15);
+
+    const keyAfter = (moves) => {
+        const game = new Chess();
+        for (const move of moves) game.move(move);
+        return simplifyFenKey(game.fen());
+    };
+    const book = deepseek.openingBook;
+    // Blancs : London ; Noirs : 1...e5 contre 1.e4 et 1...Nf6 contre 1.d4, 1.c4 et 1.Nf3.
+    assert.ok(book[simplifyFenKey(new Chess().fen())]?.d2d4, 'White should open 1.d4');
+    assert.ok(book[keyAfter(['e4'])]?.e7e5, 'Black should answer 1.e4 with 1...e5');
+    assert.ok(book[keyAfter(['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5'])]?.d7d6, 'Petrov main line 3...d6');
+    assert.ok(book[keyAfter(['d4'])]?.g8f6, 'Black should answer 1.d4 with 1...Nf6');
+    assert.ok(book[keyAfter(['c4'])]?.g8f6, 'Black should answer 1.c4 with 1...Nf6');
+    assert.ok(book[keyAfter(['Nf3'])]?.g8f6, 'Black should answer 1.Nf3 with 1...Nf6');
+
+    assert.ok(pickBotDialogue(deepseek, 'start').length > 0);
+    assert.ok(deepseek.bio.includes('jamais Cb3'));
+    assert.ok(deepseek.bio.includes('zéro gaffe'));
 });
 
 test('special strategy bots exhibit their signature behaviors', () => {

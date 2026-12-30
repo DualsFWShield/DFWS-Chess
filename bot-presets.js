@@ -497,6 +497,71 @@ const RAW_PRESET_BOTS = [
         }
     },
     {
+        id: 'deepseek',
+        displayName: 'Deepseek',
+        tier: 'advanced',
+        rating: 2100,
+        badge: 'Forteresse',
+        bio: 'Bot « forteresse » de Freecode : ouverture London, échange des dames, zéro gaffe. Aucune pièce sur une case attaquée par un pion adverse, jamais Cb3 tant que le pion c4 noir existe, pas de poussée inutile (f4/h4), toutes les pièces défendues, et avant chaque coup : échec, prise, en passant, mat du couloir. Rangée 1 gardée, coup d’air assuré.',
+        accentColor: '#26c2a3',
+        normalImage: makeAvatarSvg('#0f3d3a', '#26c2a3', 'DE', '🛡', '#e6fffb'),
+        openingLines: [
+            // Blancs : système London
+            '1. d4 Nf6 2. Bf4 e6 3. Nf3 d5 4. e3 c5 5. c3 Nc6 6. Nbd2 Qb6 7. Qb3 Be7 8. Qxb6 axb6',
+            '1. d4 d5 2. Bf4 Nf6 3. e3 e6 4. Nf3 c5 5. c3 Nc6 6. Nbd2 Bd6 7. Bg3 O-O 8. Bd3 b6 9. O-O',
+            '1. d4 d5 2. Nf3 Nf6 3. Bf4 e6 4. e3 c5 5. c3 Nc6 6. Nbd2 Bd6 7. Bg3 O-O 8. Bd3',
+            '1. d4 Nf6 2. Bf4 d5 3. e3 c5 4. c3 Nc6 5. Nbd2 e6 6. Ngf3 Bd6 7. Bg3 O-O',
+            '1. d4 d5 2. Bf4 c5 3. e3 Nc6 4. Nf3 Nf6 5. Nbd2 e6 6. c3 Bd6 7. Bg3 O-O',
+            '1. d4 Nf6 2. Bf4 g6 3. Nf3 Bg7 4. e3 O-O 5. Be2 d6 6. O-O',
+            '1. d4 Nf6 2. Bf4 b6 3. Nf3 Bb7 4. e3 e6 5. Bd3 Be7 6. Nbd2 O-O',
+            '1. d4 d5 2. Bf4 Nf6 3. e3 Bf5 4. Nf3 e6 5. c4 c6',
+            // Noirs : Petrov solide contre 1.e4, défenses orthodoxes contre 1.d4, 1.c4 et 1.Nf3
+            '1. e4 e5 2. Nf3 Nf6 3. Nxe5 d6 4. Nf3 Nxe4 5. d4 d5 6. Bd3 Be7 7. O-O Nc6 8. Re1 O-O 9. c4',
+            '1. e4 e5 2. Nf3 Nf6 3. Nc3 Nc6 4. Bb5 Bb4 5. O-O O-O',
+            '1. e4 e5 2. Bc4 Nf6 3. d3 Nc6 4. Nf3 Bc5',
+            '1. e4 e5 2. d4 exd4 3. Qxd4 Nc6 4. Qe3 Nf6 5. Nc3 Be7',
+            '1. d4 Nf6 2. Nf3 e6 3. Bf4 d5 4. e3 c5 5. c3 Nc6 6. Nbd2 Bd6 7. Bg3 O-O 8. Bd3 b6',
+            '1. d4 Nf6 2. c4 e6 3. Nc3 d5 4. Nf3 Be7 5. Bf4 O-O 6. e3 c5',
+            '1. c4 Nf6 2. Nc3 e6 3. Nf3 d5 4. d4 Be7 5. Bf4 O-O',
+            '1. Nf3 Nf6 2. d4 e6 3. Bf4 d5 4. e3 c5 5. c3 Nc6 6. Nbd2 Bd6'
+        ],
+        topWhiteOpenings: [{ name: 'Système London', count: 8 }],
+        topBlackOpenings: [{ name: 'Petrov solide', count: 4 }, { name: 'Défenses orthodoxes', count: 4 }],
+        bookAdherence: 0.95,
+        style: {
+            aggression: 0.20, captureRate: 0.20, checkRate: 0.07, tradeTendency: 0.40,
+            castleEarlyRate: 0.88, queenEarlyRate: 0.15, earlyQueenSortieRate: 0.15, pawnPushRate: 0.26,
+            blunderRate: 0, openingBlunderRate: 0, middlegameBlunderRate: 0, endgameBlunderRate: 0,
+            missedMateInOneRate: 0,
+            queenTradeAcceptance: 1.0, queenTradeInitiation: 0.28,
+            simplifyWhenAhead: 0.70, avoidTradesWhenBehind: 0.60,
+            bishopForKnightRate: 0.50, knightForBishopRate: 0.50,
+            kingsideCastleRate: 0.80, queensideCastleRate: 0.12, noCastleRate: 0.08,
+            kingZoneAttackRate: 0.20, sacrificeRate: 0.01, rookOpenFileRate: 0.45,
+            knightOutpostRate: 0.42, endgameKingActivity: 0.58, pawnStormRate: 0.10,
+            forwardMoveRatio: 0.50, kingsidePlayShare: 0.34, queensidePlayShare: 0.30, centerPlayShare: 0.36,
+            preferredMatePattern: 'mixed',
+            piecePreference: { p: 0.28, n: 0.18, b: 0.16, r: 0.16, q: 0.14, k: 0.08 },
+            favoritePiece: 'Cavalier', label: 'Forteresse inébranlable'
+        },
+        dialogue: {
+            start: [
+                'Forteresse Deepseek en place. Mes règles : aucune pièce sur une case attaquée par un pion, zéro gaffe, toutes les pièces défendues.',
+                'Avant chaque coup, je vérifie échec, prise, en passant et mat du couloir. La rangée 1 reste gardée.',
+                'Ouverture London, échange des dames dès que possible, et jamais Cb3 tant que le pion c4 noir existe.'
+            ],
+            queenTrade: ['Dames échangées : la forteresse y gagne en sécurité.', 'Bon débarras les dames — moins de pièges, plus de solidité.'],
+            earlyQueen: ['Ma dame sort tôt, mais sous contrôle : chaque pièce reste défendue.', 'Une sortie de dame anticipée, rien de plus : je vérifie d’abord les menaces.'],
+            check: ['Échec ! Mais je ne lâche pas la défense pour autant.', 'Échec, oui — et toutes mes pièces restent couvertes.'],
+            castle: ['Roi à l’abri et rangée 1 gardée : la forteresse se referme.', 'Roque effectué, je prépare le coup d’air sans pousser f4 ni h4.'],
+            botBlunder: ['Exception à la forteresse… une seule suffit, je le sais.', 'J’ai laissé une faille : vérifiez échec, prise et mat du couloir.'],
+            playerBlunder: ['Menace repérée : je vérifie échec, prise, en passant et mat du couloir avant de frapper.', 'Une pièce non défendue ne reste jamais impunie.'],
+            playerWin: ['La forteresse est tombée : bravo. Une seule faille a suffi, comme toujours.', 'Bien joué, vous avez trouvé la brèche. Je reprends mes règles et je reviens.'],
+            botWin: ['Forteresse tenue : zéro gaffe, toutes les pièces défendues, rangée 1 gardée.', 'La solidité a payé : pas de Cb3, pas de poussée inutile, échec et mat.'],
+            draw: ['Match nul : la forteresse a tenu. C’est déjà une victoire contre le chaos.', 'Partie nulle, zéro gaffe : les règles ont fait leur travail.']
+        }
+    },
+    {
         id: 'noam',
         displayName: 'Noam',
         tier: 'master',
